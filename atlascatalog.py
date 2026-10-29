@@ -19,7 +19,9 @@ Inputs: the carousel's nas.yaml (host, user, key, source_roots, and the two
 Outputs (real run only): one registry row per timepoint through
     registry.upsert(rid, fields, actor="catalog", protect_operator=True), so
     nothing an operator hand-edited is clobbered; one sidecar line per file
-    through registry.set_source_files; the needs-attention report rewritten
+    through registry.set_source_files, keeping each row's lines under
+    merged_root (the driver's record of a recording it joined) with the
+    archive files then out of the row; the needs-attention report rewritten
     whole at registry.NEEDS_ATTENTION_CSV. A rerun against an unchanged
     Archive changes nothing. --dry-run computes and prints everything and
     writes nothing, not even the registry data root.
@@ -175,12 +177,15 @@ FIND_PRINTF = r"%s\0%P\0"
 # or as ssh spells a target ("user@host:/volume6/..."); the prefix goes before
 # any path comparison.
 HOST_PREFIX_PATTERN = re.compile(r"^[^/]+:(?=/)")
+# The nas.yaml key of the merged root: never walked, and a real run keeps each
+# row's source file lines under it (write_rows).
+MERGED_ROOT_KEY = ("merged_root",)
 # The nas.yaml keys naming the paths the catalog never walks: the Shelf, where
 # the Carousel deposits processing folders, and the merged root, where merged
 # recordings are deposited (ADR 0006). The Shelf sits inside the source root
 # /volume6/Archive8_12TB, so a plain walk of that root on 2026-09-14 reported
 # every deposited frame, script and byte-code file (61,216 of them) as a bad name.
-EXCLUDED_ROOT_KEYS = (("defaults", "shelf_root"), ("merged_root",))
+EXCLUDED_ROOT_KEYS = (("defaults", "shelf_root"), MERGED_ROOT_KEY)
 LIST_TIMEOUT_S = 1800
 SSH_TIMEOUT_S = 60
 SSH_CONNECT_TIMEOUT_S = 10
@@ -1572,12 +1577,45 @@ def _in_flight(row):
     return registry.run_is_live(row) or (location.startswith("/") and ":" not in location.split("/", 1)[0])
 
 
-def write_rows(rows, actor=ACTOR):
+def _with_merged_lines(files, lines, merged):
+    """`files`, the listing's records for one row, plus the row's source file lines under the merged root.
+
+    The driver writes such a line when it deposits a recording it joined
+    under merged_root, and turns every other line of the row out of it. The
+    catalog never walks merged_root, so on 2026-09-14 19:02 AST a run that
+    wrote the listing alone dropped GKT_T1_2024_pbl's line, and the Voyager
+    progress window could not verify the merged video (T20260930-185657).
+    A kept line goes back exactly as read, and while one is kept the
+    listing's records are in_row=false, as the driver left them, so a rerun
+    changes nothing. A line whose file name the listing also holds (the
+    joined file now in the archive) gives way: the sidecar holds one line
+    per file name in a row.
+
+    Parameters:
+        files: dicts over registry.SOURCE_FILE_INPUT_COLUMNS; never changed in place.
+        lines: the row's current sidecar lines (registry.source_files).
+        merged: the merged root as _check_excluded returns it; () keeps nothing.
+
+    Returns:
+        `files` itself when no line is kept; else copies of `files` with
+        in_row False, then each kept line over SOURCE_FILE_INPUT_COLUMNS.
+    """
+    listed = {f["file_name"] for f in files}
+    kept = [{c: line.get(c) or "" for c in registry.SOURCE_FILE_INPUT_COLUMNS} for line in lines
+            if line.get("file_name") not in listed
+            and _excluded_ancestor(line.get("nas_path") or "", merged) is not None]
+    if not kept:
+        return files
+    return [dict(f, in_row=False) for f in files] + kept
+
+
+def write_rows(rows, actor=ACTOR, merged_root=None):
     """Record `rows` (as CatalogRun.rows) in the registry and the sidecar.
 
     Per row, in order: registry.upsert with protect_operator=True (a hand
     correction is never stomped), then registry.set_source_files with the
-    row's files. Both are no-ops on an unchanged rerun.
+    row's files and, given `merged_root`, the row's lines under it
+    (_with_merged_lines). Both are no-ops on an unchanged rerun.
 
     A row in flight (the Carousel holds its processing lock, or its video
     sits on the Workbench, see _in_flight) is left alone and listed, never
@@ -1586,14 +1624,26 @@ def write_rows(rows, actor=ACTOR):
     back afterwards, and a catalog run in between must not pull them out
     from under it (2026-09-14, batch_20260914-165958 was mid-run).
 
+    Parameters:
+        rows: CatalogRun.rows.
+        actor: recorded on every registry write.
+        merged_root: the NAS path merged recordings are deposited under
+            (merged_root in nas.yaml, host prefix allowed), or None, which
+            keeps no line and reads none.
+
     Returns:
         (rows_written, files_written, rows_left_alone): counts and the
-        readable ids left alone because their run is live.
+        readable ids left alone because their run is live. files_written
+        counts the catalog's own lines, as the dry run prints them.
 
     Raises:
+        TypeError, ValueError: for a merged_root that is not an absolute NAS
+            path string (see _check_excluded), before anything is written.
         KeyError, ValueError, TypeError: from the registry library when a row
-            or file record is malformed.
+            or file record is malformed, a kept line a hand edit broke
+            included; that row's sidecar lines are then left as they were.
     """
+    merged = () if merged_root is None else _check_excluded([merged_root])
     existing = {row["readable_id"]: row for row in registry.load()}
     files_written, written, left_alone = 0, 0, []
     for row in rows:
@@ -1602,7 +1652,10 @@ def write_rows(rows, actor=ACTOR):
             left_alone.append(row["readable_id"])
             continue
         registry.upsert(row["readable_id"], row["fields"], actor, protect_operator=True)
-        registry.set_source_files(row["readable_id"], row["files"], actor)
+        files = row["files"]
+        if merged:
+            files = _with_merged_lines(files, registry.source_files(row["readable_id"]), merged)
+        registry.set_source_files(row["readable_id"], files, actor)
         files_written += len(row["files"])
         written += 1
     return written, files_written, left_alone
@@ -1684,7 +1737,8 @@ def _listed_entries(run, ssh, root, excluded):
     return entries
 
 
-def catalog(roots, ssh, actor=ACTOR, dry_run=False, overrides=None, variants=(), excluded=None, rulings=None):
+def catalog(roots, ssh, actor=ACTOR, dry_run=False, overrides=None, variants=(), excluded=None, rulings=None,
+            merged_root=None):
     """Walk every root over `ssh` and record one registry row per clean timepoint.
 
     Parameters:
@@ -1703,19 +1757,24 @@ def catalog(roots, ssh, actor=ACTOR, dry_run=False, overrides=None, variants=(),
             registry.RULING_COLUMNS (what load_rulings or registry.rulings()
             returns), or None for none. A ruling whose file no listed root
             contained is reported once.
+        merged_root: the NAS path merged recordings are deposited under
+            (merged_root in nas.yaml), or None; a real run keeps each row's
+            lines under it (write_rows).
 
     Returns:
         A CatalogRun.
 
     Raises:
         TypeError, ValueError: for malformed roots, overrides, variants,
-            excluded paths or rulings, before anything is listed.
+            excluded paths, merged root or rulings, before anything is listed.
         ValueError: from list_root when a listing is garbled.
     """
     roots = _check_roots(roots)
     overrides = _check_overrides(overrides)
     variants = naming3d.normalise_variants(variants)
     excluded = _check_excluded(excluded)
+    if merged_root is not None:
+        _check_excluded([merged_root])
     rulings = _check_rulings(rulings)
     run = CatalogRun()
     candidates, tally, listed_roots = [], _Tally(), []
@@ -1736,14 +1795,15 @@ def catalog(roots, ssh, actor=ACTOR, dry_run=False, overrides=None, variants=(),
     run.overrides_applied = len(tally.overrides_used)
     run.ruled_out, run.rulings_applied = len(tally.ruled_out), len(tally.rulings_applied)
     if not dry_run:
-        _written, _files, run.rows_left_alone = write_rows(run.rows, actor)
+        _written, _files, run.rows_left_alone = write_rows(run.rows, actor, merged_root)
     return run
 
 
-def catalog_roots(roots, ssh, actor=ACTOR, dry_run=False, overrides=None, variants=(), excluded=None, rulings=None):
+def catalog_roots(roots, ssh, actor=ACTOR, dry_run=False, overrides=None, variants=(), excluded=None, rulings=None,
+                  merged_root=None):
     """catalog() for callers that want the (rows, needs_attention) pair only."""
     run = catalog(roots, ssh, actor=actor, dry_run=dry_run, overrides=overrides, variants=variants,
-                  excluded=excluded, rulings=rulings)
+                  excluded=excluded, rulings=rulings, merged_root=merged_root)
     return run.rows, run.needs_attention
 
 
@@ -1983,7 +2043,8 @@ def _parser():
                      "Lists over plain ssh only; never pulls a file, never renames anything on the NAS.")
     parser.add_argument("--nas-config", default=DEFAULT_NAS_CONFIG,
                         help="Path to the carousel's nas.yaml (host, user, key, source_roots; its "
-                             "defaults.shelf_root and merged_root are the paths the catalog never walks).")
+                             "defaults.shelf_root and merged_root are the paths the catalog never walks, and a "
+                             "real run keeps each row's source file lines under merged_root).")
     parser.add_argument("--root", action="append", default=None,
                         help="NAS root to walk (repeatable): a whole Archive volume, as source_roots are, or "
                              "one season folder. Default: source_roots from --nas-config. A root at or under "
@@ -2038,6 +2099,7 @@ def main(argv=None):
     The Shelf and the merged root named in the NAS config are never walked
     (excluded_roots), processing folders are never read inside, and the
     rulings file is read before anything is listed; the run says so up front.
+    A real run keeps each row's source file lines under the merged root (write_rows).
     """
     args = _parser().parse_args(argv)
     if args.dry_run:
@@ -2063,7 +2125,7 @@ def main(argv=None):
     if args.dry_run:
         print("\nDRY RUN: needs-attention report not written.")
         return
-    rows_written, files_written, left_alone = write_rows(run.rows, ACTOR)
+    rows_written, files_written, left_alone = write_rows(run.rows, ACTOR, _config_path(cfg, MERGED_ROOT_KEY))
     report_path = write_needs_attention_report(run.needs_attention, walked_roots=roots)
     print(f"\nrows written: {rows_written}; source files written: {files_written}")
     if left_alone:

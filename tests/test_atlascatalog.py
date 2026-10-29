@@ -191,6 +191,11 @@ class _CatalogCase(unittest.TestCase):
     def _sidecar(self, rid=None):
         return self.r.source_files(rid)
 
+    def _bytes(self, path):
+        """The file's bytes, to prove a rerun rewrote nothing."""
+        with open(path, "rb") as fh:
+            return fh.read()
+
     def _write_config(self, root):
         fd, cfg_path = tempfile.mkstemp(suffix=".yaml")
         os.close(fd)
@@ -2100,10 +2105,6 @@ class VariantTests(_CatalogCase):
 class RunShapeTests(_CatalogCase):
     """Whole-run guarantees: reruns, dry runs, the report, the printed counts."""
 
-    def _bytes(self, path):
-        with open(path, "rb") as fh:
-            return fh.read()
-
     def test_rerun_leaves_registry_sidecar_and_events_byte_identical(self):
         listings = {ROOT_2025: _names("""
             RAW_03/TCRMP20250413_3D_LBH_T1_Proxy.MOV
@@ -3250,6 +3251,189 @@ class ProjectRootAndLiveRowTests(_CatalogCase):
         self.assertEqual(atlascatalog.write_rows(rows, "catalog"), (0, 0, ["MRS_T7_2024ann"]))
         row = {r["readable_id"]: r for r in self.r.load()}["MRS_T7_2024ann"]
         self.assertEqual(row["original_videos"], "TCRMP20241122_3D_MRS_T7.MOV")
+
+
+class MergedDriveLineTests(_CatalogCase):
+    """A catalog run keeps the line the driver writes for a merged recording (T20260930-185657).
+
+    The driver joins a recording's parts, deposits the joined file under
+    merged_root (nas.yaml) and records it in the sidecar with its parts out
+    of the row. The catalog never walks merged_root, so on 2026-09-14 19:02 AST
+    a catalog run replaced GKT_T1_2024_pbl's lines with the archive parts
+    alone, and the Voyager progress window could not verify the merged video.
+    The names, sizes and notes below are that row's lines as the sidecar held
+    them on 2026-10-29.
+    """
+
+    MERGED = "/volume5/Archive10_20TB"
+    ARCHIVE = "/volume2/Archive9_10TB/encoded/TCRMP_2024_PBL"
+    RID = "GKT_T1_2024_pbl"
+    PARTS = (("TCRMP20240408_demo_GKT_T1_1.MP4", 364922572), ("TCRMP20240408_demo_GKT_T1_2.MP4", 411061792),
+             ("TCRMP20240408_demo_GKT_T1_3.MP4", 343950116), ("TCRMP20240408_demo_GKT_T1_4.MP4", 293616456))
+    MERGED_NAME = "TCRMP20240408_3D_GKT_T1.MP4"
+    MERGED_PATH = f"{MERGED}/2024_pbl/{MERGED_NAME}"
+    MERGED_LINE = {"file_name": MERGED_NAME, "nas_path": MERGED_PATH, "size_bytes": "1393758907", "filmed_on": "",
+                   "container": "MP4", "part": "", "proxy": "false", "in_row": "true",
+                   "edit_note": f"merged from its parts by the Carousel and deposited to {MERGED_PATH}"}
+
+    def _run(self, listing=None, **kwargs):
+        """One catalog run over the archive folder holding the parts (or `listing`), demo names read."""
+        return self._catalog({self.ARCHIVE: list(listing or self.PARTS)}, variants=["demo"], **kwargs)
+
+    def _deposit(self, line=None):
+        """Record a merged recording as driver/tcrmp.py note_merged_recording does: every
+        line already there kept and turned out of the row, the merged file's line added in it."""
+        files = [self._content(old) | {"in_row": "false"} for old in self._sidecar(self.RID)]
+        self.assertTrue(self.r.set_source_files(self.RID, files + [line or self.MERGED_LINE], "carousel"))
+
+    def _content(self, line):
+        """A sidecar line without its readable_id and stamps."""
+        return {c: line[c] for c in self.r.SOURCE_FILE_INPUT_COLUMNS}
+
+    def _lines(self):
+        """The row's sidecar lines by file name, stamps included."""
+        return {line["file_name"]: line for line in self._sidecar(self.RID)}
+
+    def _in_row(self):
+        """file name -> in_row for every line of the row."""
+        return {name: line["in_row"] for name, line in self._lines().items()}
+
+    def test_a_rerun_after_a_deposit_keeps_the_merged_line_and_writes_nothing(self):
+        self.assertFalse(os.path.exists(self.r.SOURCE_FILES_CSV), "no sidecar yet, so nothing to keep")
+        self._run(merged_root=self.MERGED)
+        self.assertEqual(self._in_row(), {name: "true" for name, _ in self.PARTS})
+        self._deposit()
+        paths = (self.r.REGISTRY_CSV, self.r.SOURCE_FILES_CSV, self.r.EVENTS_CSV)
+        before = tuple(self._bytes(p) for p in paths)
+        time.sleep(1.1)  # a second stamp would differ if anything were rewritten
+        run = self._run(merged_root=self.MERGED)
+        self.assertEqual(tuple(self._bytes(p) for p in paths), before)
+        self.assertEqual(self._content(self._lines()[self.MERGED_NAME]), self.MERGED_LINE)
+        self.assertEqual(self._lines()[self.MERGED_NAME]["recorded_by"], "carousel")
+        self.assertEqual(self._in_row(), {name: "false" for name, _ in self.PARTS} | {self.MERGED_NAME: "true"})
+        self.assertTrue(all(f["in_row"] for f in run.rows[0]["files"]), "the run's own rows are not changed")
+
+    def test_without_a_merged_root_the_run_drops_the_line_as_it_did_on_2026_09_14(self):
+        self._run()
+        self._deposit()
+        self._run()
+        self.assertEqual(self._in_row(), {name: "true" for name, _ in self.PARTS})
+
+    def test_the_catalog_still_replaces_its_own_archive_lines(self):
+        self._run(merged_root=self.MERGED)
+        self._deposit()
+        stale = self._content(self._lines()[self.PARTS[0][0]]) | {
+            "file_name": "TCRMP20240408_demo_GKT_T1_5.MP4", "part": "5",
+            "nas_path": f"{HOST}:{self.ARCHIVE}/TCRMP20240408_demo_GKT_T1_5.MP4"}
+        files = [self._content(line) for line in self._sidecar(self.RID)]
+        self.r.set_source_files(self.RID, files + [stale], "seed")
+        resized = ((self.PARTS[0][0], 364922000),) + self.PARTS[1:]
+        self._run(listing=resized, merged_root=self.MERGED)
+        lines = self._lines()
+        self.assertNotIn(stale["file_name"], lines, "a file the archive no longer lists is dropped")
+        self.assertEqual(lines[self.PARTS[0][0]]["size_bytes"], "364922000")
+        self.assertEqual(self._in_row(), {name: "false" for name, _ in self.PARTS} | {self.MERGED_NAME: "true"})
+        self.assertEqual(self._content(lines[self.MERGED_NAME]), self.MERGED_LINE)
+
+    def test_a_kept_line_is_passed_back_exactly_as_read(self):
+        # Host-prefixed, a comma, quotes and a non-ASCII letter in the name, a
+        # newline in the note: the row is rewritten (a part changed size), so
+        # the kept line goes through the library's writer and must come back
+        # unchanged.
+        hostile = self.MERGED_LINE | {"file_name": 'TCRMP20240408_3D_GKT_T1 "copy", Año.MP4',
+                                      "nas_path": f"{HOST}:{self.MERGED}/2024_pbl/x, \"y\".MP4",
+                                      "edit_note": 'joined by hand;\nsee "notes", 2026-09-30'}
+        self._run(merged_root=self.MERGED)
+        self._deposit(hostile)
+        resized = ((self.PARTS[0][0], 1),) + self.PARTS[1:]
+        self._run(listing=resized, merged_root=self.MERGED)
+        self.assertEqual(self._content(self._lines()[hostile["file_name"]]), hostile)
+
+    def test_an_archive_file_with_the_merged_name_takes_its_place(self):
+        # Once the joined file replaces its parts in the archive the catalog
+        # lists it there; the sidecar holds one line per name, the archive's.
+        self._run(merged_root=self.MERGED)
+        self._deposit()
+        self._run(listing=((self.MERGED_NAME, 1393758907),), merged_root=self.MERGED)
+        lines = self._lines()
+        self.assertEqual(list(lines), [self.MERGED_NAME])
+        self.assertEqual(lines[self.MERGED_NAME]["nas_path"], f"{HOST}:{self.ARCHIVE}/{self.MERGED_NAME}")
+        self.assertEqual(lines[self.MERGED_NAME]["in_row"], "true")
+
+    def test_a_merged_line_a_hand_edit_broke_stops_the_run_and_is_not_lost(self):
+        self._run(merged_root=self.MERGED)
+        self._deposit()
+        with open(self.r.SOURCE_FILES_CSV, newline="") as fh:
+            text = fh.read()
+        line = next(l for l in text.splitlines(keepends=True) if self.MERGED_PATH in l)
+        # A spreadsheet saved the size in its own notation; the line was pasted twice.
+        for broken, cell in ((text.replace(",1393758907,", ",1.39376E+09,"), "size_bytes"), (text + line, "file_name")):
+            with self.subTest(cell=cell):
+                self.assertNotEqual(broken, text)
+                with open(self.r.SOURCE_FILES_CSV, "w", newline="") as fh:
+                    fh.write(broken)
+                with self.assertRaises(ValueError) as ctx:
+                    self._run(merged_root=self.MERGED)
+                self.assertIn(self.RID, str(ctx.exception))
+                self.assertIn(cell, str(ctx.exception))
+                self.assertEqual(self._bytes(self.r.SOURCE_FILES_CSV).decode(), broken)
+
+    def test_an_empty_sidecar_file_keeps_nothing(self):
+        open(self.r.SOURCE_FILES_CSV, "w").close()
+        self._run(merged_root=self.MERGED)
+        self.assertEqual(self._in_row(), {name: "true" for name, _ in self.PARTS})
+
+    def test_a_malformed_merged_root_is_refused_before_anything_is_listed_or_written(self):
+        called = []
+
+        def runner(argv, timeout=60):
+            called.append(argv)
+            return (0, "", "")
+
+        ssh = atlascatalog.SSH(HOST, "driver_svc", "/fake/key", runner=runner)
+        rows = [{"readable_id": self.RID, "fields": {"site": "GKT"}, "files": []}]
+        for bad, error in ((3, TypeError), (["/x"], TypeError), (b"/x", TypeError), ("relative/x", ValueError),
+                           ("", ValueError), (f"{self.MERGED}/../x", ValueError), (f"{HOST}:relative", ValueError)):
+            with self.assertRaises(error, msg=repr(bad)):
+                atlascatalog.catalog([self.ARCHIVE], ssh, merged_root=bad)
+            with self.assertRaises(error, msg=repr(bad)):
+                atlascatalog.write_rows(rows, "catalog", merged_root=bad)
+        self.assertEqual(called, [])
+        self.assertEqual(self.r.load(), [])
+
+    def test_the_lines_kept_are_those_under_the_merged_root_only(self):
+        records = [{"file_name": name, "nas_path": f"{HOST}:{self.ARCHIVE}/{name}", "size_bytes": size, "in_row": True}
+                   for name, size in self.PARTS]
+        line = dict.fromkeys(self.r.SOURCE_FILE_COLUMNS, "") | {"readable_id": self.RID, "recorded_by": "carousel"}
+        lines = [line | {"file_name": "a.MP4", "nas_path": f"{self.MERGED}/2024_pbl/a.MP4"},
+                 line | {"file_name": "b.MP4", "nas_path": f"{HOST}:{self.MERGED}//2024_pbl/b.MP4"},
+                 line | {"file_name": "c.MP4", "nas_path": f"{self.MERGED}_old/2024_pbl/c.MP4"},
+                 line | {"file_name": "d.MP4", "nas_path": f"{HOST}:{self.ARCHIVE}/d.MP4"},
+                 line | {"file_name": self.PARTS[0][0], "nas_path": f"{self.MERGED}/2024_pbl/{self.PARTS[0][0]}"}]
+        snapshot = [dict(r) for r in records]
+        merged = atlascatalog._check_excluded([self.MERGED])
+        out = atlascatalog._with_merged_lines(records, lines, merged)
+        self.assertEqual([f["file_name"] for f in out], [name for name, _ in self.PARTS] + ["a.MP4", "b.MP4"])
+        self.assertEqual([f["in_row"] for f in out[:len(records)]], [False] * len(records))
+        self.assertEqual(out[-1], self._content(lines[1]))
+        self.assertEqual(records, snapshot, "the catalog's own records are not changed in place")
+        self.assertIs(atlascatalog._with_merged_lines(records, lines[2:], merged), records)
+        self.assertIs(atlascatalog._with_merged_lines(records, lines, ()), records)
+        self.assertEqual(atlascatalog._with_merged_lines([], lines[:1], merged), [self._content(lines[0])])
+
+    def test_main_reads_merged_root_from_nas_yaml_and_keeps_the_line(self):
+        cfg = self._write_config(self.ARCHIVE)
+        with open(cfg, "a") as fh:
+            fh.write(f"merged_root: {self.MERGED}\n")
+        argv = ["--nas-config", cfg, "--name-variant", "demo", "--no-rulings"]
+        listings = {self.ARCHIVE: list(self.PARTS)}
+        self._main(argv, listings)
+        self._deposit()
+        output = self._main(argv, listings)
+        self.assertIn(f"rows written: 1; source files written: {len(self.PARTS)}", output)
+        self.assertIn("Step 2 complete", output)
+        self.assertEqual(self._content(self._lines()[self.MERGED_NAME]), self.MERGED_LINE)
+        self.assertEqual(self._in_row(), {name: "false" for name, _ in self.PARTS} | {self.MERGED_NAME: "true"})
 
 
 class PreviousReportCoverageTests(_CatalogCase):
