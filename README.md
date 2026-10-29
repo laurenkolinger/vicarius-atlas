@@ -1,9 +1,10 @@
-# TCRMP 3D Atlas (tcrmp_3d_atlas)
+# ATLAS (`tcrmp_3d_atlas`)
 
-A live, editable view of every TCRMP 3D transect timepoint in the platform
-registry: one row per site, transect, and season, showing identity, ingest
-facts, processing progress, scale, manual-edit and step 2 status, locations,
-and sizes, refreshed from the registry on every request.
+ATLAS, the TCRMP 3D atlas, is a live, editable view of every TCRMP 3D
+transect timepoint in the platform registry: one row per site, transect, and
+season, showing identity, ingest facts, processing progress, scale,
+manual-edit and step 2 status, locations, and sizes, refreshed from the
+registry on every request.
 
 - Tags: TCRMP, 3D | Version: 2.0.0 | Status: active resource | Owner: Lauren K Olinger
 - Repo: `/mnt/rip/vicarius_drive/vicarius/modules/tcrmp_3d_atlas/github_repo`
@@ -40,13 +41,13 @@ so a hand correction survives however many times ingest or a module reruns.
 
 ### The three tabs
 
-- **Table** - one row per transect timepoint, every registry column grouped
+- **Table**: one row per transect timepoint, every registry column grouped
   into collapsible sections (video ingest, identity, step 1, scale, manual,
   step 2, locations, params). The process checkbox and the readable id stay
   pinned to the left regardless of which groups are collapsed. Long values
   truncate with a click-to-view popover; status cells are colored and a
   running row's stage cell pulses.
-- **Matrix** - one row per site and transect, one column per timepoint,
+- **Matrix**: one row per site and transect, one column per timepoint,
   headed by the year and the season name (2024 PBL before 2024 Annual, in
   survey order; the season code leads the column tooltip). Each cell shows
   one word coloured by the tool that owns the step right now (Voyager 1
@@ -55,12 +56,15 @@ so a hand correction survives however many times ingest or a module reruns.
   on the Shelf and an arrow beside it while a transfer runs; an empty cell
   (no survey for that timepoint) reads NA. Once at least one transect is
   ready, a last column headed Voyager 2 carries one Open button per ready
-  row. A header row above the grid carries the legend, a collapsed
-  Advanced fold, and the Start manual edit button and its sidecar (see
-  below).
-- **Control panel** - the restricted settings pane: an admin decides
-  reviewed transects and starts uploads here, behind the platform admin PIN
-  (see From the UI, under How to run it, below). It replaces the board with
+  row. Above the grid sit the legend and the collapsed Advanced fold; the
+  grid's own head, Timepoints by transect, carries the Start manual edit
+  button (Open manual edit while a project runs), and its sidecar opens
+  beside the grid (see Matrix and Start manual edit, below).
+- **Control panel**: the restricted settings pane of the Atlas control panel
+  (module `voyager_tools`): an admin decides reviewed transects, starts
+  uploads, edits the processing order, flushes a Voyager 1 transect and
+  changes the driver settings here, behind the platform admin PIN (see From
+  the UI, under How to run it, below). It replaces the board with
   a single settings body rather than showing table or matrix rows.
 
 Beside the three tabs, a Monitors dock at the edge of the page holds the
@@ -70,15 +74,24 @@ popped out into its own window, while any tab is showing. Pop out (and the
 console tail's own pop out) is a 28 px pop-out icon button; there is no Hide
 and no reopen tab, so the dock stays open until a person docks it elsewhere.
 
-A header strip carries the tallies, "need attention" first, then timepoints,
-step 1 done/running/not started/failed, awaiting edit, manual scale, active
-runs, total processing and output GB, and total video GB (hovering the video
-GB figure shows the per-season breakdown, rows and median GB per row, newest
-season first). The page footer carries a "registry read YYYY-MM-DD HH:MM:SS
-AST" stamp updated on every successful poll (rows every 15 s, skipped while
-the tab is hidden or a field is mid-edit). "Need attention" counts the lines in
-`catalog_needs_attention.csv`, the file the catalog (below) rewrites whole on
-every run.
+A summary line heads the board: the transects waiting in edit review (only
+when there are any), the video files that need attention, failed rows,
+interrupted rows (only when a run stopped without finishing), complete rows
+and rows not started, for example "1 transect needs edit review, 0 video
+files need attention, 0 failed, 82 complete, 295 not started." It ends with
+the processing order's state ("No order set.", "Order of 390 rows." or who
+locked the order and when), a Change order button and an Atlas control panel
+button. The video-files count is a button that opens the Needs attention
+list: the lines of `catalog_needs_attention.csv`, the file the catalog
+(below) rewrites whole on every run, each with a ruling to leave the file out
+or catalog it. An **All counts** fold under the line holds every tally:
+timepoints, v1 done, v1 go, v1 queued, not started, failed, interrupted,
+transects in edit review, edit, edit done, ready for Voyager 2, manual scale,
+active runs, total processing and output GB, and total video GB (hovering
+the video GB figure shows the per-season breakdown, rows and median GB per
+row, newest season first). The page footer carries a "registry read
+YYYY-MM-DD HH:MM:SS AST" stamp updated on every successful poll (rows every
+15 s, skipped while the tab is hidden or a field is mid-edit).
 
 ## Where it sits in the pipeline
 
@@ -97,8 +110,9 @@ module) creates or updates a row once a season folder holds standard-named
 local video. Downstream of a row: Voyager 1 (`3D_phase_1`) writes step 1
 progress, scale, and the headline model counts; the Start manual edit module
 (`manual_edit`) reads and writes the manual-edit lifecycle when a transect
-goes to the edit bench; Voyager tools (`voyager_tools`, admin only) edits
-the processing order and season table; Voyager 2 (`3D_phase2`) writes the
+goes to the edit bench; Voyager tools (`voyager_tools`, the Atlas control
+panel, admin only) edits the processing order and season table and flushes a
+hung Voyager 1 transect through the driver; Voyager 2 (`3D_phase2`) writes the
 step 2 columns once a deliverable is built. See How it works inside, below,
 for what each writer does, and What other modules write for the complete
 list.
@@ -172,8 +186,10 @@ Open the ATLAS tile in the desktop's TCRMP folder, or go directly to
 current state; there is no Run button and no form to fill, because there is
 nothing to launch. Table and Matrix (see The three tabs, above) show the
 registry rows; the third tab, Control panel, mounts the voyager_tools
-module's panel behind the admin PIN for deciding reviewed transects and
-starting uploads (described under How it works inside, below). DELETE sits
+module's panel behind the admin PIN for deciding reviewed transects,
+starting uploads, editing the processing order, flushing a Voyager 1
+transect and changing the driver settings (described under What other
+modules write, below). DELETE sits
 beside RENAME on each row of Table and Matrix; Registry hygiene is a
 collapsible block at the foot of the page, after the board; the review
 queue sits in the Manual edit block of the Monitors dock. A locked
@@ -242,7 +258,7 @@ for you. It happens before a timepoint ever shows up here.
    percent: a mismatch keeps every part and logs the row as
    `merge unverified` with both numbers, because these recordings cannot be
    re-shot. `--keep-parts` turns the deletion off entirely.
-2. **Ingest** (`atlasingest.py`) - once a folder holds one standard-named
+2. **Ingest** (`atlasingest.py`): once a folder holds one standard-named
    video per timepoint, `/usr/bin/python3 atlasingest.py <folder> [--dry-run]` runs
    `ffprobe` on each file, derives the readable id and season token from the
    name, and creates or updates the matching registry row (size, duration,
@@ -268,7 +284,7 @@ separate from ingest above and run before it. It lists, parses, and records;
 it never transfers a file. It reads the same NAS credentials and config the driver module uses
 (`driver/github_repo/config/nas.yaml`: host, user, key, `source_roots`) and
 talks to the NAS only through plain ssh LISTING commands (a recursive
-`find`) -- no file is ever pulled down, and nothing on the NAS is ever
+`find`); no file is ever pulled down, and nothing on the NAS is ever
 renamed. The Archive stays read-only end to end. How that account, its SSH
 key, and `nas.yaml` are provisioned on a fresh machine is not this module's
 concern: it is documented in the driver module's own manual, under NAS
@@ -282,11 +298,18 @@ so it needs no NAS provisioning at all.
 Two configured paths are never walked or catalogued, whatever source root
 holds them: the Shelf (`defaults.shelf_root` in `nas.yaml`, where the
 driver deposits processing folders) and the merged root (`merged_root`,
-where merged recordings are deposited). The Shelf sits inside the source
-root `/volume6/Archive8_12TB`, and on 2026-09-14 a dry run over
-`source_roots` reported 61,216 deposited frames, scripts and byte-code
-files as names that do not match, beside 46 other findings. Two layers keep
-them out: the `find` prunes them on the NAS (one `-path` term per excluded
+where merged recordings are deposited). Since 2026-10-21 the Shelf is
+`/volume5/Archive10_20TB/driver_deposits`, inside the merged root
+`/volume5/Archive10_20TB`, and neither sits under a source root. The earlier
+Shelf, `/volume6/Archive8_12TB/driver_deposits`, is listed under
+`legacy_shelf_roots`, where its deposits stay; the catalog does not read that
+key (`EXCLUDED_ROOT_KEYS` in `atlascatalog.py`), and the folder sits inside
+the source root `/volume6/Archive8_12TB`, so only the processing-folder rule
+below keeps a catalog run out of the deposited processing folders there. On
+2026-09-14, when that folder was the Shelf, a dry run over `source_roots`
+reported 61,216 deposited frames, scripts and byte-code files as names that
+do not match, beside 46 other findings. Two layers keep the excluded paths
+out: the `find` prunes them on the NAS (one `-path` term per excluded
 path under the root being listed, beside the Synology `@eaDir` and
 `#recycle` prune), and `catalog()` drops anything still listed under one of
 them (the run's counts report it as `excluded after listing`). A `--root`
@@ -337,7 +360,7 @@ Each row records: the identity cells (`site`, `transect`, `year`,
 in the set, `;`-joined per the registry's multi-part convention), the
 Archive-facing `video_location` as `146.226.147.140:<absolute Archive
 path>`, and `video_size_gb` summed from the sizes the ssh listing reports.
-There is no ffprobe pass here -- the files are remote -- so duration and
+There is no ffprobe pass here (the files are remote), so duration and
 container/codec facts are left blank until the real ingest runs. Every write
 goes through `registry.upsert(rid, fields, actor="catalog",
 protect_operator=True)`, and unlike ingest's own two-call pattern, the
@@ -352,7 +375,7 @@ reported instead, in the needs-attention review below, never written as a
 row.
 
 A file whose extension marks it as a non-video companion (`.csv`, `.txt`,
-`.md`, `.log` -- `prep_log.csv`, `atlasprep.md`, stray notes) is excluded
+`.md`, `.log`: `prep_log.csv`, `atlasprep.md`, stray notes) is excluded
 silently before parsing, the same convention `atlasingest.py` uses: it never
 becomes part of a row and never triggers a needs-attention entry, even when
 its name shares a stem with a real video sitting next to it.
@@ -553,8 +576,8 @@ and a fixed entry simply stops appearing in the next report.
 
 The catalog's rows are deliberately incomplete: no duration, no
 container/codec, and a `video_location` that can go stale. The full ingest
--- part merging with duration verification, ffprobe facts, on-disk renaming
-to the standard name -- happens later, at pull time on the Workbench, once
+(part merging with duration verification, ffprobe facts, on-disk renaming
+to the standard name) happens later, at pull time on the Workbench, once
 the files are local, through the same `prep_tools.py` / `atlasingest.py`
 pair documented above.
 
@@ -580,7 +603,7 @@ table shows those as read-only text.
 - `readable_id` has a RENAME control: type the new id and confirm. Renaming
   moves the registry row, its event history, and its snapshot directory to
   the new id, but does **not** rename anything already written to disk under
-  the old id - folders, the psx, frame directories keep their existing
+  the old id: folders, the psx, frame directories keep their existing
   names. The frames folder in particular keeps its old name, and step 1 looks
   for frames under the new id, so rename that folder by hand before
   reprocessing a renamed timepoint. A rename to a malformed id (wrong `{SITE}_{T#}_{year}{token}`
@@ -589,7 +612,7 @@ table shows those as read-only text.
 - Every edit posts `{readable_id, field, value, initials}` to
   `/atlas/api/edit`, which writes the cell through `registry.upsert` (or
   `registry.rename_id` for the id itself) and logs one event to
-  `events.csv`. The actor recorded is `atlas:<initials>` - initials come from
+  `events.csv`. The actor recorded is `atlas:<initials>`; initials come from
   the desktop session when the shell provides them, otherwise from a one-time
   browser prompt stored locally.
 - A rerunning ingest or module can never silently overwrite a hand-edit:
@@ -643,20 +666,20 @@ open state per browser and rebuilt from files and the registry on every
 load, so the strip survives closing the window, reopening it, and
 restarting the desktop:
 
-- **Voyager progress**, with the driver lanes - the running row (id, stage,
+- **Voyager progress**, with the driver lanes: the running row (id, stage,
   elapsed, memory, a console tail) or, idle, the last run's inventory, done
-  count and gate; below it, one line per lane the driver is running (Voyager
+  count and gate, where a transect the driver flushed carries a Flushed chip
+  naming who flushed it, when and why; below it, one line per lane the driver is running (Voyager
   1, Voyager 2, the VIGIL copy), each naming its batch, turn, stage, and any
   wait for a GPU or for the other Voyager lane. Clicking a running row jumps
   to and highlights its table row. Both come from `GET /atlas/api/progress`
   and reload every 2 s while a run is active, 30 s otherwise; the console
   tail within it still reads `/atlas/api/console/<id>` (last 200 lines of
-  the newest `console/*.log` in the processing folder). This is the
-  redesigned successor to the earlier "ACTIVE PROCESSING" panel.
-- **Manual edit** - the current Start manual edit job, when one is running:
+  the newest `console/*.log` in the processing folder).
+- **Manual edit**: the current Start manual edit job, when one is running:
   job id, phase, editor, the rows with their site names, the edit bench
   path, and the last twenty log lines. Fed by `GET /atlas/api/now`.
-- **Space** - one line per place (Workbench, edit bench, each Archive root,
+- **Space**: one line per place (Workbench, edit bench, each Archive root,
   Shelf, merged root) with free GB and the time it was measured, from the
   `places` field of `GET /atlas/api/progress`.
 
@@ -691,22 +714,25 @@ choice always wins.
 
 ### The notices
 
-A row with `manual_edit_status = awaiting` carries a "ready for manual
-editing" badge in the table. This is where step 1's manual gate surfaces: a
-timepoint whose step 1 finished shows the badge so an operator knows a
-transect is ready for the edit bench. Clicking the badge copies the row's
-processing folder path. The badge disappears the moment a Start manual edit
-job pulls the row down (`manual_edit_status` becomes `editing`); every later
-move, through `review`, `upload` and `done`, happens after the badge is
-already gone.
+The table's id cell carries a badge for each state a person acts on. A row
+with `manual_edit_status = awaiting` carries a **v1 done** badge (step 1
+finished the folder and it waits for manual editing); clicking it copies the
+row's processing folder path. That badge goes the moment a Start manual edit
+job pulls the row down (`manual_edit_status` becomes `editing`). A row in
+`review` carries an **edit review** badge and a REVIEW button that opens the
+admin review pane beside the matrix, and a row in `upload` carries an **edit
+done** badge; clicking either badge opens the detail panel. An
+**interrupted** badge marks a run that stopped without finishing, and
+**status not known** marks a manual edit status VICARIUS does not know,
+which an admin repairs from the row's drawer.
 
-A row with `scale_status = MANUAL_NEEDED` carries its own badge in the table
-(purple) that jumps straight to the scale numbers in the detail drawer, since
-a mean scale error over threshold needs a person's judgment, not a rerun.
-A row on the edit bench inside a manual edit job carries an "edit" chip,
-the table's own version of the matrix's pink edit word, and is greyed in
-the table (an outline in the matrix): Voyager 1 and Voyager 2 leave it
-alone until the job is certified and pushed back to the Shelf.
+A row with `scale_status = MANUAL_NEEDED` carries a **manual scale needed**
+badge that opens the detail panel at the scale numbers, since a mean scale
+error over threshold needs a person's judgment, not a rerun. A row on the
+edit bench inside a manual edit job carries an **edit** badge, the table's
+own version of the matrix's pink edit word, and is greyed in the table (an
+outline in the matrix): Voyager 1 and Voyager 2 leave it alone until the job
+is certified and pushed back to the Shelf.
 
 ### Detail row
 
@@ -714,22 +740,22 @@ Clicking the chevron at the left of a table row opens a detail row beneath
 it with six sections, each a two-column key and value block; a section with
 nothing recorded shows one line, "No record yet.":
 
-1. **Source videos** - the row's `source_files.csv` lines: file name, filmed
+1. **Source videos**: the row's `source_files.csv` lines: file name, filmed
    on, size GB, container, part, in row, note, and the NAS path with a COPY
    PATH button; a file recorded `in_row=false` shows dimmed.
-2. **Origin** - the site's full name with its code as a chip (from
+2. **Origin**: the site's full name with its code as a chip (from
    `site_codes.csv`; blank when the table cannot resolve the code), the
    video location, total GB, ingested at, format and duration when present,
    and the season's camera model and preprocessing (from `seasons.csv`).
-3. **Voyager 1** - the run id as a chip linking to the exact parameter
+3. **Voyager 1**: the run id as a chip linking to the exact parameter
    version's URL, the parameter version, step 0 and step 1 started,
    finished and seconds, frames extracted, the step 1 report PDF link
    (`/atlas/api/report/<id>`), and the console log path.
-4. **Manual edit** - job id, editor, pulled at, certified at, the checks
+4. **Manual edit**: job id, editor, pulled at, certified at, the checks
    verdict and summary, edit seconds, and the pre-edit archive path.
-5. **Voyager 2** - reserved facts (ortho GB, mesh triangles, ortho and
+5. **Voyager 2**: reserved facts (ortho GB, mesh triangles, ortho and
    export seconds, DEM GB, report), shown once Voyager 2 writes them.
-6. **Vigil** - reserved facts (colonies, processed at, by), shown once
+6. **Vigil**: reserved facts (colonies, processed at, by), shown once
    Vigil writes them.
 
 Every value above the row's own registry columns comes from
@@ -739,13 +765,15 @@ folder the way the id-click detail drawer below is.
 
 ### Matrix and Start manual edit
 
-The matrix view's header row carries the status legend (ordered from not
-started to settled, then the issues, then the cloud and arrow glyphs) at
-the left and a **Start manual edit** button at the right. It enables once
-at least one row has `step1_status` complete, `manual_edit_status`
-awaiting, and no manual edit job is already running; with a job running it
-instead reads **Open manual edit**, and either wording opens the same
-sidecar. The sidecar beside the grid (below it at narrow widths) is titled
+The status legend sits above the matrix (ordered from not started to
+settled, then the issues, then the cloud and arrow glyphs and NA), and the
+matrix head, Timepoints by transect, carries a **Start manual edit**
+button at the right. It enables once at least one row has `step1_status`
+complete and `manual_edit_status` awaiting. While a manual edit project
+runs it reads **Open manual edit** and stays enabled, because several
+projects may run at once and the sidecar starts another; either wording
+opens the same sidecar, and the button locks only while that sidecar is
+already open. The sidecar beside the grid (below it at narrow widths) is titled
 **Manual edit** and holds two sections: **Current projects**, one card per
 project in progress (left out when there is none), and **New project**,
 the row picker and the two steps that start one. The panel mounts the
@@ -786,10 +814,10 @@ already open), plus the older `?view=matrix`, `?groups=collapsed:<group>,
 
 Click a readable id (or a badge) to open `/atlas/api/detail/<id>`. It labels
 its own source explicitly rather than guessing what a person is looking at:
-**live folder on this machine** (the processing folder still exists - shows
+**live folder on this machine** (the processing folder still exists; shows
 step timings, scale numbers, locations, a console tail, folder contents, and
 the full `analysis_params.yaml`), **snapshot taken by the registry** (the
-folder is gone, but a `capture_snapshot()` was taken at the end of a step -
+folder is gone, but a `capture_snapshot()` was taken at the end of a step;
 same blocks, sourced from `snapshots/<id>/`), or **no folder and no
 snapshot** (a registry row with nothing on disk yet, typically right after
 ingest and before step 1 has run).
@@ -801,8 +829,8 @@ The atlas is a view and an edit surface over a registry several writers share:
 - **Catalog** (`atlascatalog.py`, above) creates a row per timepoint it
   finds on the Archive and keeps `video_location`/`video_size_gb` current,
   identity cells included, all through one `protect_operator=True` upsert.
-  It writes nothing else to the row itself -- no ffprobe facts, no
-  `ingested_at` -- but it is also the writer of the `source_files.csv`
+  It writes nothing else to the row itself (no ffprobe facts, no
+  `ingested_at`), but it is also the writer of the `source_files.csv`
   sidecar (one line per file, in or out of the row) and of
   `catalog_needs_attention.csv` (rewritten whole on every run).
 - **Ingest** (`atlasingest.py`, above) creates rows and keeps
@@ -832,11 +860,17 @@ The atlas is a view and an edit surface over a registry several writers share:
   `row_facts.csv` section `manual_edit`. This supersedes the "Manual editing
   finished" atlas control described in the 2026-08-31 phase 2 draft; step 2
   now verifies the edit rather than flipping the status itself.
-- **Voyager tools** (admin only) edits `processing_order.csv` (Save order,
-  Lock order in, Unlock) and `seasons.csv` (camera model, preprocessing,
-  notes per season) through the registry library, and can write the
-  `voyager1` fact `spot_redo` when a completed row is sent back through
-  Voyager 1.
+- **Voyager tools** (module `voyager_tools`, the Atlas control panel, admin
+  only) edits `processing_order.csv` (Save order, Lock order in, Unlock) and
+  `seasons.csv` (camera model, preprocessing, notes per season) through the
+  registry library, and can write the `voyager1` fact `spot_redo` when a
+  completed row is sent back through Voyager 1. Since 2026-10-21 its Voyager
+  1 batch pane also flushes one transect of the running batch through the
+  driver's own Flush (with a preview first, and optionally put back at the end
+  of the queue), moves a pending turn and changes a running batch's Shelf
+  folder, and its Driver settings pane sets the Shelf folder and the video
+  time limit the driver reads; the registry cells a flush changes are the
+  driver's writes, below.
 - **Voyager 2** (the module `3D_phase2`, version 1.0.0) writes the
   `step2_*` columns (`step2_status`, `step2_started`, `step2_finished`,
   `step2_seconds`), `output_folder`, and its own `console_log`, launched by
@@ -860,7 +894,13 @@ The atlas is a view and an edit surface over a registry several writers share:
   (`rewrite_console_log`); writes the run's thresholds, parameters and
   deposit mode to `row_facts.csv` section `voyager2` (`set_voyager2_facts`);
   and blanks a row's `reserved_by` and `reserved_at` once its reservation
-  ends (`clear_reservation`). `output_folder` comes from Voyager 2's step 2
+  ends (`clear_reservation`). A flush of one Voyager 1 transect (by hand from
+  the Atlas control panel, or on its own when one video builds past the time
+  limit in `nas.yaml`) clears the turn's build cells, puts each row's
+  `video_location` back on its Archive record, appends a note and one
+  registry event per row, and only then deletes the Workbench folder
+  (`driver/flush.py`; decision record
+  [`../../driver/github_repo/docs/adr/0008-flush-one-transect.md`](../../driver/github_repo/docs/adr/0008-flush-one-transect.md)). `output_folder` comes from Voyager 2's step 2
   export and `sizes_verified` from Voyager 1's step 1, not the driver;
   `video_location_verified` is written by this module's own
   `atlasingest.py`, above.
@@ -918,12 +958,10 @@ the desktop UI itself needs (`vicarius_ui_os`'s own Flask app, plus the
 shared library at `vicarius/_METADATA/3d` on `sys.path` for `registry.py`
 and `naming3d.py`). If the desktop is running, the atlas is available; there
 is no separate process to start, stop, or check for. When port 5090 answers
-nothing, an admin starts the desktop with `vicarius fresh --ui-only`, or,
-failing that, finds its process (`ps aux | grep "vicarius_ui_os/app.py"`),
-stops it, and starts it again directly:
-`VICARIUS_UI_PORT=5090 nohup /mnt/rip/vicarius_drive/vicarius_ui_os/.venv/bin/python /mnt/rip/vicarius_drive/vicarius_ui_os/app.py --port 5090 >/tmp/vicarius_ui_os.log 2>&1 &`.
-Either command is subject to the platform's GPU right-of-way check before it
-runs, since it can restart a process other GPU work depends on.
+nothing, an admin restarts the desktop with `vicarius fresh --ui-only`, after
+the platform's GPU right-of-way check, since a restart can stop a process
+other GPU work depends on. The rules file `/mnt/rip/vicarius_drive/CLAUDE.md`
+(Modules, Launch and restart) holds the manual fallback.
 
 Every input and output lives at `vicarius/_METADATA/3d/`
 (`/mnt/rip/vicarius_drive/vicarius/_METADATA/3d/` in full): the registry
@@ -955,8 +993,10 @@ shows afterward.
   `manual_edit` facts); `3D_phase2` (Voyager 2, writes the `step2_*`
   columns and the `voyager2` facts); `driver` (writes `processing_location`
   and the output location cells once a transect is deposited or an export
-  is verified); `voyager_tools` (admin only, edits the processing order and
-  the season table, linked from the atlas toolbar); the retired per-project
+  is verified); `voyager_tools` (the Atlas control panel, admin only: the
+  processing order, the season table, the Voyager 1 batch and the driver
+  settings, opened from the Control panel tab or the summary line's Atlas
+  control panel button); the retired per-project
   ledger convention this registry replaces (see Legacy viewer, below).
 - Related docs: the platform TCRMP 3D registry contract,
   `vicarius/_METADATA/3d/README.md`; the naming rules it depends on,

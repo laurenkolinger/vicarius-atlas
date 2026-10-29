@@ -40,7 +40,7 @@ tags: ["TCRMP", "3D"]                    # filter chips; REQUIRED
 hidden: false
 hidden_reason: ""
 version: "2.0.0"
-description: "Live, editable view of every TCRMP 3D transect timepoint in the platform registry: identity, ingest facts, step 1 progress and scale, manual-edit and step 2 status, locations and sizes, a console tail for whatever is running, and a Ready-for-manual-editing notice board. Reads and writes vicarius/_METADATA/3d/registry.py on every request; edits (season token, readable id, process, notes, locations) are logged to the registry event log and never clobbered by a rerun of ingest."
+description: "Live, editable view of every TCRMP 3D transect timepoint in the platform registry: identity, ingest facts, step 1 progress and scale, manual-edit and step 2 status, locations and sizes, a console tail for whatever is running, the timepoint matrix with Start manual edit, and badges on the rows a person acts on (v1 done, edit review, manual scale needed). Reads and writes vicarius/_METADATA/3d/registry.py on every request; edits (season token, readable id, process, notes, locations) are logged to the registry event log and never clobbered by a rerun of ingest."
 author: "Lauren K Olinger"
 created: "2026-06-24"
 
