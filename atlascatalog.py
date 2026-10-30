@@ -6,8 +6,9 @@ Purpose: list one or more NAS season roots over plain ssh, parse every video
     and record one registry row per clean timepoint plus one sidecar line
     per source file. Nothing is transferred and nothing on the NAS is
     renamed: the Archive stays read-only end to end.
-Inputs: the carousel's nas.yaml (host, user, key, source_roots, and the two
-    paths the catalog never walks: defaults.shelf_root and merged_root);
+Inputs: the carousel's nas.yaml (host, user, key, source_roots, and the
+    paths the catalog never walks: defaults.shelf_root, every path under
+    legacy_shelf_roots, and merged_root);
     --root roots to walk, each a whole Archive volume as source_roots are or
     one season folder (default: source_roots); catalog_overrides.csv beside the
     registry (columns file_name,site,note; a missing file means none;
@@ -30,14 +31,18 @@ How a listing becomes rows:
 
 1. One `find` over ssh per root (NUL-delimited size and path pairs, Synology
    system folders pruned). The Shelf (defaults.shelf_root, where the Carousel
-   deposits processing folders) and the merged root (merged_root, where
-   merged recordings are deposited) are never walked, whatever source root
-   holds them: the find prunes them on the NAS, catalog() drops anything
-   listed under them anyway, and a root at or under one of them is reported
-   and skipped. The Shelf sits inside the source root /volume6/Archive8_12TB,
-   so a plain walk on 2026-09-14 reported 61,216 deposited frames, scripts
-   and byte-code files as bad names. A root that cannot be listed is
-   reported plainly ("this season's drive is not mounted") and skipped.
+   deposits processing folders), every earlier Shelf the driver has since
+   moved away from (legacy_shelf_roots), and the merged root (merged_root,
+   where merged recordings are deposited) are never walked, whatever source
+   root holds them: the find prunes them on the NAS, catalog() drops
+   anything listed under them anyway, and a root at or under one of them is
+   reported and skipped. The Shelf sat inside the source root
+   /volume6/Archive8_12TB until the driver moved it to Archive10 on
+   2026-10-21, so a plain walk on 2026-09-14 reported 61,216 deposited
+   frames, scripts and byte-code files as bad names; the legacy Shelf the
+   driver left at that same root is excluded the same way today. A root
+   that cannot be listed is reported plainly ("this season's drive is not
+   mounted") and skipped.
    A processing folder is never read inside: a directory named processing
    or frames, one named {SITE}_{T#}_3D (naming3d.PROCESSING_FOLDER_NAME) or
    one ending _3dprocessing is pruned in the find (directories only) and
@@ -186,6 +191,15 @@ MERGED_ROOT_KEY = ("merged_root",)
 # /volume6/Archive8_12TB, so a plain walk of that root on 2026-09-14 reported
 # every deposited frame, script and byte-code file (61,216 of them) as a bad name.
 EXCLUDED_ROOT_KEYS = (("defaults", "shelf_root"), MERGED_ROOT_KEY)
+# The nas.yaml key of every earlier Shelf the driver has since moved away
+# from (a list, not one path, so it sits apart from EXCLUDED_ROOT_KEYS): a
+# pull-back, a return to the Shelf and a Voyager 2 or VIGIL read still reach
+# a transect shelved there, but the catalog never walks it. The driver moved
+# the Shelf to /volume5/Archive10_20TB/driver_deposits on 2026-10-21 and
+# listed the old one, /volume6/Archive8_12TB/driver_deposits, here; that
+# path sits inside the source root /volume6/Archive8_12TB, so without this
+# exclusion a plain walk reports its contents as bad names again.
+LEGACY_SHELF_ROOTS_KEY = "legacy_shelf_roots"
 LIST_TIMEOUT_S = 1800
 SSH_TIMEOUT_S = 60
 SSH_CONNECT_TIMEOUT_S = 10
@@ -207,8 +221,9 @@ MIN_PARTS_FOR_SET = 2
 MIN_FOLDERS_FOR_SPAN = 2
 
 UNMOUNTED_REASON = "this season's drive is not mounted"
-EXCLUDED_ROOT_REASON = "root is at or under the Shelf or the merged root, which the catalog never walks"
-EXCLUDED_ROOT_DETAIL = "under {covering} (defaults.shelf_root or merged_root in nas.yaml); nothing here was listed"
+EXCLUDED_ROOT_REASON = "root is at or under the Shelf, a legacy Shelf, or the merged root, which the catalog never walks"
+EXCLUDED_ROOT_DETAIL = ("under {covering} (defaults.shelf_root, legacy_shelf_roots, or merged_root in nas.yaml); "
+                        "nothing here was listed")
 PROCESSING_ROOT_REASON = "root is inside a processing folder, which the catalog never reads"
 # A folder holding this file is a Voyager 1 project (its frames, bundle and
 # reports live beside it), never a season folder: the whole subtree is dropped
@@ -494,9 +509,10 @@ def list_root(ssh, root, timeout=LIST_TIMEOUT_S, excluded=()):
         ssh: an SSH runner.
         root: absolute NAS path of the season root.
         timeout: seconds allowed for the listing.
-        excluded: paths the catalog never walks (the Shelf and the merged
-            root, see excluded_roots). The ones under `root` are pruned in
-            the find itself; a `root` at or under one of them is refused.
+        excluded: paths the catalog never walks (the Shelf, every legacy
+            Shelf and the merged root, see excluded_roots). The ones under
+            `root` are pruned in the find itself; a `root` at or under one
+            of them is refused.
 
     Returns:
         A list of (relative_path, size_bytes) tuples using forward slashes
@@ -1664,10 +1680,11 @@ def write_rows(rows, actor=ACTOR, merged_root=None):
 def _drop_excluded(root, entries, excluded):
     """`entries` of `root` that do not sit under an excluded path, and how many did.
 
-    The second layer of the rule that the Shelf and the merged root are never
-    catalogued (2026-09-14): the find already prunes them on the NAS, but a
-    listing that arrived another way (a caller with its own entries, a find
-    that ignored the prune) still never becomes rows or needs-attention lines.
+    The second layer of the rule that the Shelf, every legacy Shelf and the
+    merged root are never catalogued (2026-09-14): the find already prunes
+    them on the NAS, but a listing that arrived another way (a caller with
+    its own entries, a find that ignored the prune) still never becomes
+    rows or needs-attention lines.
 
     Returns:
         (kept_entries, dropped_count)
@@ -1750,9 +1767,9 @@ def catalog(roots, ssh, actor=ACTOR, dry_run=False, overrides=None, variants=(),
         overrides: file_name -> {site, note} (see load_overrides), or None.
         variants: name variants for naming3d.parse_video_name.
         excluded: absolute NAS paths never walked or catalogued, whatever
-            root holds them (the Shelf and the merged root from
-            excluded_roots), or None for none. A root at or under one is
-            reported and skipped; anything listed under one is dropped.
+            root holds them (the Shelf, every legacy Shelf and the merged
+            root from excluded_roots), or None for none. A root at or under
+            one is reported and skipped; anything listed under one is dropped.
         rulings: the rulings to apply, an iterable of mappings over
             registry.RULING_COLUMNS (what load_rulings or registry.rulings()
             returns), or None for none. A ruling whose file no listed root
@@ -1863,23 +1880,32 @@ def excluded_roots(cfg):
     """The NAS paths the catalog never walks, read from the carousel's nas.yaml.
 
     They are defaults.shelf_root (the Shelf, where the Carousel deposits
-    processing folders) and merged_root (where merged recordings are
-    deposited); EXCLUDED_ROOT_KEYS names them. A missing or blank key
-    excludes nothing. Why: the Shelf sits inside the source root
-    /volume6/Archive8_12TB, so a plain walk of that root on 2026-09-14
-    reported 61,216 deposited frames, scripts and byte-code files as bad names.
+    processing folders), merged_root (where merged recordings are
+    deposited), and every path under legacy_shelf_roots (an earlier Shelf
+    the driver has since moved away from: a pull-back, a return to the
+    Shelf and a Voyager 2 or VIGIL read still reach a transect shelved
+    there, but the catalog never walks it). The first two are named by
+    EXCLUDED_ROOT_KEYS, the third by LEGACY_SHELF_ROOTS_KEY. A missing or
+    blank key excludes nothing. Why: the Shelf sat inside the source root
+    /volume6/Archive8_12TB until the driver moved it to Archive10 on
+    2026-10-21, so a plain walk of that root on 2026-09-14 reported 61,216
+    deposited frames, scripts and byte-code files as bad names; the legacy
+    Shelf the driver left at that same root would cause the same failure
+    without this exclusion.
 
     Parameters:
         cfg: the mapping load_nas_config returns.
 
     Returns:
-        A list of normalised absolute paths, host prefix stripped, in
-        EXCLUDED_ROOT_KEYS order, each once; [] when neither key is set.
+        A list of normalised absolute paths, host prefix stripped:
+        EXCLUDED_ROOT_KEYS paths first in order, then legacy_shelf_roots in
+        list order, each once; [] when none of the three keys are set.
 
     Raises:
-        TypeError: when `cfg` is not a mapping, or a key holds something other
-            than a path string (the message names the key).
-        ValueError: naming the key when its path is not absolute.
+        TypeError: when `cfg` is not a mapping, legacy_shelf_roots is set but
+            is not a list, or a key holds something other than a path string
+            (the message names the key).
+        ValueError: naming the key when one of its paths is not absolute.
     """
     if not isinstance(cfg, Mapping):
         raise TypeError(f"the NAS config must be a mapping, got {type(cfg).__name__}")
@@ -1892,6 +1918,15 @@ def excluded_roots(cfg):
             found.extend(_check_excluded([path]))
         except ValueError as exc:
             raise ValueError(f"{'.'.join(keys)} in the NAS config: {exc}") from exc
+    legacy = cfg.get(LEGACY_SHELF_ROOTS_KEY)
+    if legacy is not None:
+        if not isinstance(legacy, list):
+            raise TypeError(f"{LEGACY_SHELF_ROOTS_KEY} in the NAS config must be a list of paths, "
+                             f"got {type(legacy).__name__}")
+        try:
+            found.extend(_check_excluded(legacy))
+        except (TypeError, ValueError) as exc:
+            raise type(exc)(f"{LEGACY_SHELF_ROOTS_KEY} in the NAS config: {exc}") from exc
     return list(_check_excluded(found))
 
 
@@ -2027,7 +2062,7 @@ def _print_counts(run):
     """The input and output counts of the listing step."""
     files = [f for r in run.rows for f in r["files"]]
     print(f"\nlisted {run.listed_files} files across {run.roots_listed} roots")
-    print(f"excluded after listing: {run.excluded_files} files under the Shelf or merged root")
+    print(f"excluded after listing: {run.excluded_files} files under the Shelf, a legacy Shelf or merged root")
     print(f"inside processing folders, dropped after listing: {run.processing_files} files")
     print(f"overrides applied: {run.overrides_applied}")
     print(f"rulings applied: {run.rulings_applied}; files ruled out: {run.ruled_out}")
@@ -2043,12 +2078,12 @@ def _parser():
                      "Lists over plain ssh only; never pulls a file, never renames anything on the NAS.")
     parser.add_argument("--nas-config", default=DEFAULT_NAS_CONFIG,
                         help="Path to the carousel's nas.yaml (host, user, key, source_roots; its "
-                             "defaults.shelf_root and merged_root are the paths the catalog never walks, and a "
-                             "real run keeps each row's source file lines under merged_root).")
+                             "defaults.shelf_root, legacy_shelf_roots and merged_root are the paths the catalog "
+                             "never walks, and a real run keeps each row's source file lines under merged_root).")
     parser.add_argument("--root", action="append", default=None,
                         help="NAS root to walk (repeatable): a whole Archive volume, as source_roots are, or "
                              "one season folder. Default: source_roots from --nas-config. A root at or under "
-                             "the Shelf or the merged root is reported and skipped.")
+                             "the Shelf, a legacy Shelf, or the merged root is reported and skipped.")
     parser.add_argument("--overrides", default=None,
                         help=f"Path to {OVERRIDES_FILENAME} ({','.join(OVERRIDE_FIELDS)}). Default: the file "
                              "beside the registry; a missing file means no overrides.")
@@ -2096,10 +2131,11 @@ def _rulings_for_run(args):
 def main(argv=None):
     """Parse the command line, list and resolve (step 1), then write (step 2) unless dry run.
 
-    The Shelf and the merged root named in the NAS config are never walked
-    (excluded_roots), processing folders are never read inside, and the
-    rulings file is read before anything is listed; the run says so up front.
-    A real run keeps each row's source file lines under the merged root (write_rows).
+    The Shelf, every legacy Shelf and the merged root named in the NAS
+    config are never walked (excluded_roots), processing folders are never
+    read inside, and the rulings file is read before anything is listed;
+    the run says so up front. A real run keeps each row's source file
+    lines under the merged root (write_rows).
     """
     args = _parser().parse_args(argv)
     if args.dry_run:
@@ -2109,7 +2145,8 @@ def main(argv=None):
     roots = resolve_roots(args.root, cfg)
     excluded = excluded_roots(cfg)
     if excluded:
-        print(f"never walked: {', '.join(excluded)} (defaults.shelf_root and merged_root in {args.nas_config})")
+        print(f"never walked: {', '.join(excluded)} (defaults.shelf_root, legacy_shelf_roots, and merged_root "
+              f"in {args.nas_config})")
     print("never read inside: processing folders (processing, frames, {SITE}_{T#}_3D, *_3dprocessing)")
     overrides = load_overrides(args.overrides or os.path.join(registry.ROOT, OVERRIDES_FILENAME))
     rulings, ruling_problems = _rulings_for_run(args)

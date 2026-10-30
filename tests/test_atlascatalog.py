@@ -681,7 +681,7 @@ class ListingTests(_CatalogCase):
 
 
 class ExclusionTests(_CatalogCase):
-    """The Shelf and the merged root are never listed or catalogued.
+    """The Shelf, every legacy Shelf and the merged root are never listed or catalogued.
 
     On 2026-09-14 the Carousel's Shelf (defaults.shelf_root in nas.yaml,
     /volume6/Archive8_12TB/driver_deposits) sat inside the source root
@@ -727,15 +727,22 @@ class ExclusionTests(_CatalogCase):
             return (0, "".join(f"{size}\0{rel}\0" for rel, size in kept), "")
         return runner
 
-    def _write_config_with_exclusions(self, roots):
-        """A nas.yaml naming `roots` as source_roots plus the Shelf and merged root."""
+    def _write_config_with_exclusions(self, roots, shelf=None, legacy=None):
+        """A nas.yaml naming `roots` as source_roots plus the Shelf and merged root.
+
+        `shelf` overrides the default Shelf (self.SHELF when omitted);
+        `legacy`, an iterable of paths, adds a legacy_shelf_roots list.
+        """
         fd, cfg_path = tempfile.mkstemp(suffix=".yaml")
         os.close(fd)
         self.addCleanup(os.remove, cfg_path)
         with open(cfg_path, "w") as f:
             f.write(f"host: {HOST}\nuser: driver_svc\nkey: /fake/key\nsource_roots:\n")
             f.writelines(f"  - {root}\n" for root in roots)
-            f.write(f"merged_root: {self.MERGED}\ndefaults:\n  shelf_root: {self.SHELF}\n")
+            f.write(f"merged_root: {self.MERGED}\ndefaults:\n  shelf_root: {shelf or self.SHELF}\n")
+            if legacy:
+                f.write("legacy_shelf_roots:\n")
+                f.writelines(f"  - {root}\n" for root in legacy)
         return cfg_path
 
     # --- layer two: catalog() drops what was listed under an excluded path ---
@@ -914,21 +921,83 @@ class ExclusionTests(_CatalogCase):
             self.skipTest(f"no carousel config at {atlascatalog.DEFAULT_NAS_CONFIG}")
         cfg = atlascatalog.load_nas_config(atlascatalog.DEFAULT_NAS_CONFIG)
         excluded = atlascatalog.excluded_roots(cfg)
-        self.assertEqual(excluded, [cfg["defaults"]["shelf_root"], cfg["merged_root"]])
-        # The reason this rule exists: the Shelf sits inside a source root.
-        self.assertIsNotNone(atlascatalog._excluded_ancestor(cfg["defaults"]["shelf_root"], cfg["source_roots"]))
+        legacy = cfg.get("legacy_shelf_roots") or []
+        self.assertEqual(excluded, [cfg["defaults"]["shelf_root"], cfg["merged_root"], *legacy])
+        # The reason this rule exists: today's deployed config still lists a
+        # legacy Shelf nested inside a source root (the Shelf itself sat
+        # there too, before the driver moved it to Archive10 on 2026-10-21).
+        self.assertTrue(legacy, "the deployed config should still list a legacy Shelf")
+        for root in legacy:
+            self.assertIsNotNone(atlascatalog._excluded_ancestor(root, cfg["source_roots"]),
+                                  f"{root} should sit inside a source root, the reason it must be excluded")
+
+    def test_excluded_roots_also_reads_legacy_shelf_roots_and_tolerates_missing_ones(self):
+        self.assertEqual(atlascatalog.excluded_roots({"legacy_shelf_roots": None}), [])
+        self.assertEqual(atlascatalog.excluded_roots({"legacy_shelf_roots": []}), [])
+        self.assertEqual(atlascatalog.excluded_roots({"legacy_shelf_roots": [self.SHELF]}), [self.SHELF])
+        other_legacy = "/volume2/Archive9_10TB/driver_deposits"
+        # Comes after shelf_root and merged_root, in list order, host prefix stripped.
+        cfg = {"defaults": {"shelf_root": self.SHELF}, "merged_root": self.MERGED,
+               "legacy_shelf_roots": [f"{HOST}:{other_legacy}/", other_legacy + "_old"]}
+        self.assertEqual(atlascatalog.excluded_roots(cfg), [self.SHELF, self.MERGED, other_legacy, other_legacy + "_old"])
+        # A legacy root that duplicates shelf_root or merged_root is listed once.
+        self.assertEqual(
+            atlascatalog.excluded_roots({"defaults": {"shelf_root": self.SHELF}, "legacy_shelf_roots": [self.SHELF]}),
+            [self.SHELF])
 
     def test_excluded_roots_refuses_a_bad_value_naming_the_key(self):
         with self.assertRaises(TypeError):
             atlascatalog.excluded_roots(["/x"])
         for bad, key in (({"merged_root": 3}, "merged_root"), ({"defaults": {"shelf_root": ["/x"]}}, "defaults.shelf_root"),
-                         ({"defaults": "/x"}, "defaults")):
+                         ({"defaults": "/x"}, "defaults"), ({"legacy_shelf_roots": self.SHELF}, "legacy_shelf_roots"),
+                         ({"legacy_shelf_roots": [3]}, "legacy_shelf_roots")):
             with self.assertRaises(TypeError) as ctx:
                 atlascatalog.excluded_roots(bad)
             self.assertIn(key, str(ctx.exception))
-        with self.assertRaises(ValueError) as ctx:
-            atlascatalog.excluded_roots({"merged_root": "relative/path"})
-        self.assertIn("merged_root", str(ctx.exception))
+        for bad, key in (({"merged_root": "relative/path"}, "merged_root"),
+                         ({"legacy_shelf_roots": ["relative/path"]}, "legacy_shelf_roots"),
+                         ({"legacy_shelf_roots": [""]}, "legacy_shelf_roots")):
+            with self.assertRaises(ValueError) as ctx:
+                atlascatalog.excluded_roots(bad)
+            self.assertIn(key, str(ctx.exception))
+
+    def test_a_legacy_shelf_root_excludes_a_loose_file_the_processing_rule_would_miss(self):
+        # A loose file directly under an old deposit area, not inside a
+        # {SITE}_{T#}_3D folder: only the Shelf exclusion catches it, not
+        # the processing-folder prune (module docstring, step 1).
+        listing = _names("""
+            TCRMP_2024Annual/TCRMP20240412_3D_MRS_T1.MP4 5000000000
+            driver_deposits/_vicarius_upload_probe_20261029-020000/scratch.bin 100
+        """)
+        # Without any exclusion the loose file is a bad name, needing attention.
+        run = self._catalog({self.SOURCE: listing})
+        self.assertEqual([i["reason"] for i in run.needs_attention], [atlascatalog.BAD_NAME_REASON])
+        self.assertEqual(run.excluded_files, 0)
+        # legacy_shelf_roots alone (no defaults.shelf_root set) excludes it.
+        excluded = atlascatalog.excluded_roots({"legacy_shelf_roots": [self.SHELF]})
+        run = self._catalog({self.SOURCE: listing}, excluded=excluded)
+        self.assertEqual([r["readable_id"] for r in run.rows], ["MRS_T1_2024_pbl"])
+        self.assertEqual(run.needs_attention, [])
+        self.assertEqual(run.excluded_files, 1)
+
+    def test_main_dry_run_also_wires_legacy_shelf_roots_from_nas_yaml(self):
+        # The regression this closes: the driver moved the Shelf off
+        # Archive8 to Archive10 (2026-10-21) and kept the old Shelf
+        # readable as a legacy root; without this wiring, a loose file
+        # directly under it (not inside a {SITE}_{T#}_3D folder) is
+        # reported as a bad name again, as it was on 2026-09-14.
+        new_shelf = self.MERGED + "/driver_deposits"
+        cfg = self._write_config_with_exclusions([self.SOURCE], shelf=new_shelf, legacy=[self.SHELF])
+        listing = _names("""
+            TCRMP_2024Annual/TCRMP20240412_3D_MRS_T1.MP4 5000000000
+            driver_deposits/_vicarius_upload_probe_20261029-020000/scratch.bin 100
+        """)
+        output = self._main(["--nas-config", cfg, "--dry-run"], {self.SOURCE: listing})
+        self.assertIn(f"never walked: {new_shelf}, {self.MERGED}, {self.SHELF}", output)
+        self.assertIn("MRS_T1_2024_pbl", output)
+        self.assertNotIn("driver_deposits/", output, "no listed deposit path may be printed")
+        for line in ("rows: 1", "needs attention: 0", "excluded after listing: 1 files"):
+            self.assertIn(line, output, output)
 
     def test_catalog_refuses_a_malformed_excluded_parameter_before_listing(self):
         called = []
