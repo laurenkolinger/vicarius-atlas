@@ -384,8 +384,7 @@ With no `--root`, the season roots come from `--nas-config`'s `source_roots`
 (default: the driver's `driver/github_repo/config/nas.yaml`, whose
 `defaults.shelf_root` and `merged_root` are the paths never walked; the run
 prints them as `never walked:` before listing anything, then `never read
-inside: processing folders` and which rulings file it read). `--rulings
-<path>` reads the rulings from another file than `catalog_rulings.csv`
+inside: processing folders` and which rulings file it read). `--rulings <path>` reads the rulings from another file than `catalog_rulings.csv`
 beside the registry; `--no-rulings` ignores them (every ruled file is then
 read by its name alone). `--dry-run` computes and prints everything without
 writing to the registry or the needs-attention report's underlying data.
@@ -453,8 +452,7 @@ line 3 of <path>: site_label must be letters and digits only, got
  The run's counts print
 `rulings applied: N; files ruled out: M`.
 
-The same rulings reach the Workbench: `prep_tools.py` takes `--rulings
-<path>` from the driver's ingest stage, so a ruled file that arrives under
+The same rulings reach the Workbench: `prep_tools.py` takes `--rulings <path>` from the driver's ingest stage, so a ruled file that arrives under
 its real odd name is grouped, merged and renamed by its ruling there too.
 
 #### Name variants: seasons whose files never carried the `_3D_` token
@@ -488,8 +486,7 @@ folder), so the catalog refuses a `_1` in `encoded/TCRMP_2024_PBL` beside a
 subfolders with no part in the folder above them. Such a row's
 `video_location` is the folder of part 1, `original_videos` lists the
 parts in number order, each sidecar line's `nas_path` is the file's own
-folder, and every sidecar line of the row says `parts in K folders:
-<folders>`, the folders in part order and each spelled from the top
+folder, and every sidecar line of the row says `parts in K folders: <folders>`, the folders in part order and each spelled from the top
 folder's own name (`parts in 2 folders: TCRMP_2024_PBL;
 TCRMP_2024_PBL/TCRMP2024_postbl_3D_DemoVideos`), the same words whether a
 volume or the season folder itself was walked, so the ATLAS shows that the
@@ -804,8 +801,7 @@ session), `?expand=<readable id>` (open that row's detail row), `?hygiene=1`
 for that row), `?now=1` (open every Now strip block), `?focus=active|
 manual|attention`, `?follow=<readable id>` (open the Now strip and follow
 that row's console), `?sidecar=1` (matrix view with the manual edit sidecar
-already open), plus the older `?view=matrix`, `?groups=collapsed:<group>,
-<group>`, `?open=<readable id>` and `?hidden=1`.
+already open), plus the older `?view=matrix`, `?groups=collapsed:<group>, <group>`, `?open=<readable id>` and `?hidden=1`.
 
 ### Detail drawer
 
