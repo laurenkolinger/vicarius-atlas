@@ -41,24 +41,32 @@ ingest or a module reruns.
 ### The three tabs
 
 - **Table**: one row per transect timepoint, every registry column grouped
-  into collapsible sections (video ingest, identity, step 1, scale, manual,
-  step 2, locations, params). The process checkbox and the readable id stay
-  pinned to the left whichever groups are collapsed. Long values
-  truncate with a click-to-view popover; status cells are colored and a
-  running row's stage cell pulses.
-- **Matrix**: one row per site and transect, one column per timepoint,
-  headed by the year and the season name (2024 PBL before 2024 Annual, in
+  into collapsible sections (video ingest, identity, step 1, scale,
+  coverage, manual, step 2, locations, params). A row's own background now
+  colours by its stage, the same 16-stage system the matrix uses, so a row
+  that disagrees with the matrix is visible without a second look; the
+  readable id stays pinned to the left whichever groups are collapsed, the
+  table's only pinned column since the process checkbox was dropped (see
+  Editing rules, below). Long values truncate with a click-to-view popover;
+  a running row's stage cell pulses. A star button on every column header
+  marks it, and a Starred only switch, both remembered per browser, narrows
+  the table (and the column chooser) to the starred set; Export writes the
+  rows and columns currently on screen to a CSV file, with every value safe
+  against a spreadsheet formula a hand-typed note could start with.
+- **Matrix**: one row per site and transect, with Site and Transect as two
+  separate header and row cells, one column per timepoint, headed by the
+  year and the season name (2024 Post bleaching before 2024 Annual, in
   survey order; the season code leads the column tooltip). Each cell shows
   one word coloured by the tool that owns the step right now (Voyager 1
   green, manual edit pink, Voyager 2 blue, VIGIL and VANGUARD orange,
   review and failure red), with a cloud glyph when the timepoint's copy is
   on the Shelf and an arrow beside it while a transfer runs; an empty cell
-  (no survey for that timepoint) reads NA. Once at least one transect is
-  ready, a last column headed Voyager 2 carries one Open button per ready
-  row. Above the grid sit the legend and the collapsed Advanced fold; the
-  grid's own head, Timepoints by transect, carries the Start manual edit
-  button (Open manual edit while a project runs), and its sidecar opens
-  beside the grid (see Matrix and Start manual edit, below).
+  (no survey for that timepoint) reads NA. Clicking a transect's Site or
+  Transect cell opens every preview it has: the series composite, when one
+  exists, and each survey's own latest report. Above the grid sit the
+  legend and the collapsed Advanced fold; the grid's own head carries the
+  Start manual edit button (Open manual edit while a project runs), and its
+  sidecar opens beside the grid (see Matrix and Start manual edit, below).
 - **Control panel**: the restricted settings pane of the Atlas control panel
   (module `voyager_tools`): an admin decides reviewed transects, starts
   uploads, edits the processing order, flushes a Voyager 1 transect and
@@ -79,7 +87,8 @@ interrupted rows (only when a run stopped without finishing), complete rows
 and rows not started, for example "1 transect needs edit review, 0 video
 files need attention, 0 failed, 82 complete, 295 not started." The line ends
 with the processing order's state ("No order set.", "Order of 390 rows." or who
-locked the order and when), a Change order button and an Atlas control panel
+locked the order and when, plain read-only text here; see Editing rules,
+below) and an Atlas control panel
 button. The video-files count is a button that opens the Needs attention
 list: the lines of `catalog_needs_attention.csv`, the file the catalog
 (below) rewrites whole on every run, each with a ruling to leave the file out
@@ -187,9 +196,12 @@ module's panel behind the admin PIN for deciding reviewed transects,
 starting uploads, editing the processing order, flushing a Voyager 1
 transect and changing the driver settings (described under What other
 modules write, below). DELETE sits
-beside RENAME on each row of Table and Matrix; Registry hygiene is a
+beside each row's id on Table and Matrix; renaming a row or toggling
+whether Voyager 1 processes it now happens in the Atlas control panel's
+Edit rows pane, not inline here (see Editing rules, below). Registry
+hygiene is a
 collapsible block at the foot of the page, after the board; the review
-queue sits in the Manual edit block of the Monitors dock. A locked
+queue sits in the Manual edit section of the Monitors dock. A locked
 module shows the shared lock page instead of the atlas. Opening Control
 panel, or any admin-only control on Table or Matrix, asks for the platform
 PIN Lauren keeps. The PIN unlocks the desktop's own admin mode (the ADMIN
@@ -591,18 +603,23 @@ table shows those as read-only text.
   The confirm dialog names the new id first. The API refuses the token the
   row already carries with a 400, a token that yields a malformed id with a
   400, and a collision with an existing id with a 409.
-- `process` is a checkbox; `video_location`, `processing_location`,
+- `video_location`, `processing_location`,
   `output_location`, and `notes` are inline text fields that save on change
   or Enter.
-- `readable_id` has a RENAME control: type the new id and confirm. Renaming
-  moves the registry row, its event history, and its snapshot directory to
-  the new id, but does **not** rename anything already written to disk under
-  the old id: folders, the psx, frame directories keep their existing
-  names. The frames folder in particular keeps its old name, and step 1 looks
-  for frames under the new id, so rename that folder by hand before
-  reprocessing a renamed timepoint. The API refuses a rename to a malformed id (wrong `{SITE}_{T#}_{year}{token}`
-  shape) with a 400 before it reaches the registry, and a rename to an id
-  that already exists with a 409.
+- `process` (whether Voyager 1 processes this timepoint) and a plain
+  RENAME of `readable_id` are no longer edited inline on Table or Matrix.
+  Since 2026-11-05 both moved to the Atlas control panel's Edit rows pane
+  (module `voyager_tools`, behind the admin PIN), which calls the same
+  `registry.upsert()`/`registry.rename_id()` the atlas's own edit route
+  uses, so the two surfaces can never leave a row in different states.
+  Renaming moves the registry row, its event history, and its snapshot
+  directory to the new id, but does **not** rename anything already
+  written to disk under the old id: folders, the psx, frame directories
+  keep their existing names. The frames folder in particular keeps its old
+  name, and step 1 looks for frames under the new id, so rename that folder
+  by hand before reprocessing a renamed timepoint. The rename is refused
+  for a malformed id (wrong `{SITE}_{T#}_{year}{token}` shape) and for an
+  id that already exists.
 - Every edit posts `{readable_id, field, value, initials}` to
   `/atlas/api/edit`, which writes the cell through `registry.upsert` (or
   `registry.rename_id` for the id itself) and logs one event to
@@ -613,7 +630,7 @@ table shows those as read-only text.
   every programmatic writer that expects to run repeatedly passes
   `protect_operator=True`, which skips an `OPERATOR_COLUMNS` cell once it
   already holds a non-empty value.
-- **DELETE**, beside RENAME, is admin only: it appears next to a row's id
+- **DELETE** is admin only: it appears next to a row's id
   only in an admin session and is disabled with a lock tooltip while the row
   is processing. Deleting asks for initials in a confirm dialog, then posts
   `{readable_ids, initials}` to `POST /atlas/api/delete`. The row and its
@@ -654,40 +671,64 @@ table shows those as read-only text.
 
 ### The Now strip
 
-Three collapsed blocks sit inside the Monitors dock (see The three tabs,
-above, for where the dock sits relative to the board), each remembering its
-open state per browser and rebuilt from files and the registry on every
-load, so the strip survives closing the window, reopening it, and
-restarting the desktop:
+The Monitors dock (see The three tabs, above, for where it sits relative to
+the board) holds four stage sections, Voyager 1, Manual edit, Voyager 2 and
+VIGIL, each a collapsible `<details>` block that opens on its own the moment
+that stage has activity and folds again, never hides, once it goes idle; a
+person's own open-or-closed choice holds until the activity itself changes,
+and every section opens fully under `?now=1` or the follow hint in Query
+hints, below. Each section's summary carries a one-line status before it is
+opened, so the strip survives closing the window, reopening it, and
+restarting the desktop without losing its place:
 
-- **Voyager progress**, with the driver lanes: the running row (id, stage,
-  elapsed, memory, a console tail) or, idle, the last run's inventory, done
-  count and gate, where a transect the driver flushed carries a Flushed chip
-  naming who flushed it, when and why; below it, one line per lane the driver is running (Voyager
-  1, Voyager 2, the VIGIL copy), each naming its batch, turn, stage, and any
-  wait for a GPU or for the other Voyager lane. Clicking a running row jumps
-  to and highlights its table row. Both come from `GET /atlas/api/progress`
-  and reload every 2 s while a run is active, 30 s otherwise; the console
-  tail within it still reads `/atlas/api/console/<id>` (last 200 lines of
-  the newest `console/*.log` in the processing folder).
+- **Voyager 1**: the running row (id, stage, elapsed, memory, a console
+  tail, resizable) or, idle, the last run's inventory, done count and gate;
+  a transect the driver flushed carries a Flushed chip naming who flushed
+  it, when and why. A finished (done) batch also carries a **Clear**
+  button: it blanks the driver's pointer for that lane so the next batch
+  starts clean, while leaving the finished batch's own run record and
+  every folder on disk exactly as they are. Clicking a running row jumps
+  to and highlights its table row.
 - **Manual edit**: the current Start manual edit job, when one is running:
   job id, phase, editor, the rows with their site names, the edit bench
-  path, and the last twenty log lines. `GET /atlas/api/now` feeds the block.
-- **Space**: one line per place (Workbench, edit bench, each Archive root,
-  Shelf, merged root) with free GB and the time it was measured, from the
-  `places` field of `GET /atlas/api/progress`.
+  path, and the last twenty log lines.
+- **Voyager 2** and **VIGIL**: each lane's own current item, a console tail
+  of its own (height-capped, unlike Voyager 1's resizable one, so a long
+  build never stretches the whole page), a byte transfer progress line
+  while a pull or a deposit is copying, and a done list of the turns that
+  lane has already finished. While a Voyager 2 build or export runs, its
+  section also shows the live per-chunk percent `3D_phase2` itself writes
+  (the survey's name, its position among the run's chunks, the stage and
+  the percent), read from that module's own progress file.
 
+Below the four sections, a **Space** footer gives one line per place
+(Workbench, edit bench, each Archive root, Shelf, merged root) with free GB
+and the time it was measured, and an **Open Shelf** button that opens the
+Shelf's own place. A **staging-folders pie** beneath the footer shows the
+measured bytes each `driver_staging` stage folder, and the older `batch_*`
+folders at its root, hold, coloured by the matrix legend's own stage
+colours; a cold start reports every slice unmeasured until the background
+sweep that counts them (never inside a page request) finishes its first
+pass.
+
+The standalone progress window, `GET /popout/voyager-progress` (also the
+desktop's **Monitor** widget in the widget rail, opened view-only), shows
+the same four sections, the Space footer and the pie, with every control a
+person would use to act on a run (Settings, Cancel a project, Resume,
+Freeze, Pause, Unfreeze, Clear, Recheck) left off; `vicarius progress`
+prints its URL and opens it with `xdg-open` when a display exists.
 `GET /atlas/api/now` returns `{active, manual_edit, space, carousel}` and
-feeds the Manual edit block above, the review queue and stats an admin
-session also carries, and the standalone progress window,
-`GET /popout/voyager-progress` (the strip alone, refreshing every 5 s;
-`vicarius progress` prints its URL and opens it with `xdg-open` when a
-display exists). The Space block on the atlas page reads the `places` field
-of `GET /atlas/api/progress` (above) and ignores this route's own `space`
-field. `carousel` is the driver's own batch view (the key's name in the
-code; the module's display name is the driver). The atlas page ignores that
-key, so no visible block carries it; the driver lanes above show the same
-batches through `GET /atlas/api/progress`.
+feeds the Manual edit section above and the review queue and stats an
+admin session also carries; the Space footer instead reads the `places`
+field of `GET /atlas/api/progress`, the same route that now also carries
+every lane's `transfer`, `console`, `done` and `module_progress`, plus a
+`stage_pie` key for the pie above (reloading every 2 s while a run is
+active, 30 s otherwise; a lane's own console tail reads
+`GET /atlas/api/console/stream?lane=<voyager1|voyager2|vigil>`, the last
+200 lines of its newest log). `carousel` is the driver's own batch view
+(the key's name in the code; the module's display name is the driver); the
+atlas page ignores that key, since the three driver-run sections above
+already show the same batches through `GET /atlas/api/progress`.
 
 ### Focus and columns follow the step
 
@@ -732,7 +773,7 @@ is certified and pushed back to the Shelf.
 
 Clicking the chevron at the left of a table row opens a detail row beneath
 it with six sections, each a two-column key and value block; a section with
-nothing recorded shows one line, "No record yet.":
+nothing recorded shows its heading with no further text:
 
 1. **Source videos**: the row's `source_files.csv` lines: file name, filmed
    on, size GB, container, part, in row, note, and the NAS path with a COPY
@@ -761,8 +802,10 @@ from a folder, unlike the id-click detail drawer below.
 
 The status legend sits above the matrix (ordered from not started to
 settled, then the issues, then the cloud and arrow glyphs and NA), and the
-matrix head, Timepoints by transect, carries a **Start manual edit**
-button at the right. The button enables once at least one row has `step1_status`
+matrix head carries a **Start manual edit**
+button at the right (the heading that used to sit beside it is gone; its one
+fact worth keeping, that a row shares one Metashape project, now sits on the
+Matrix tab's own tooltip). The button enables once at least one row has `step1_status`
 complete and `manual_edit_status` awaiting. While a manual edit project
 runs it reads **Open manual edit** and stays enabled, because several
 projects may run at once and the sidecar starts another; either wording
@@ -935,7 +978,8 @@ not operator-editable, so reaching it needs a spreadsheet edit.
 
 ### Renaming a readable id does not move anything on disk
 
-The RENAME control on `readable_id` (see Editing rules, above) moves the
+Renaming `readable_id`, whether through the Atlas control panel's Edit
+rows pane or the season_token select (see Editing rules, above), moves the
 registry row, its event history, and its snapshot directory to the new id,
 but leaves every folder, psx, and frame directory already on disk under the
 old name. Step 1 looks for frames under the new id, so rename the frames
