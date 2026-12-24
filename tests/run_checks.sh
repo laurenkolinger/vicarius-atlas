@@ -2,7 +2,8 @@
 # Module: tests/run_checks.sh
 # Purpose: the one entry point for this module's checks, named by `checks:` in module.yaml.
 # Usage:   bash tests/run_checks.sh quick|full
-#          Both levels run every tests/test_*.py through unittest discovery: the whole
+#          Both levels run every tests/test_*.py through unittest discovery, then the
+#          prose check of the Markdown files (tests/test_house_rules.py): the whole
 #          suite takes about one minute, so there is nothing slower to hold back for full.
 # Inputs:  VICARIUS_MODULE_PYTHON overrides the interpreter (default /usr/bin/python3).
 #          TMPDIR says where the temporary registry folder is made (default /tmp).
@@ -36,8 +37,13 @@ trap 'rm -rf "$REGISTRY_ROOT"' EXIT
 export VICARIUS_3D_REGISTRY_ROOT="$REGISTRY_ROOT"
 export CUDA_VISIBLE_DEVICES=""
 
+failed=0
 echo "== run_checks $LEVEL: $PY -B -m unittest discover -s tests -q"
-if "$PY" -B -m unittest discover -s tests -q; then
+"$PY" -B -m unittest discover -s tests -q || failed=1
+echo "== run_checks $LEVEL: $PY -B tests/test_house_rules.py"
+"$PY" -B tests/test_house_rules.py || failed=1
+
+if [ "$failed" -eq 0 ]; then
     echo "== run_checks $LEVEL: all tests passed"
     exit 0
 fi

@@ -246,7 +246,8 @@ runner, every registry write goes to a temporary folder through
 `VICARIUS_3D_REGISTRY_ROOT`, and the prep and ingest tests make 64-pixel clips
 with `ffmpeg` on the processor. `tests/test_cli_contract.py` pins the flags of
 the three scripts, which the driver's ingest stage names when it builds their
-command lines.
+command lines. The script ends with `tests/test_house_rules.py`, which reads
+every Markdown file here for the platform's prose rules.
 
 `module.yaml` declares what this module needs beyond its own folder
 (`contract: 2`): the driver module, whose `config/nas.yaml` the catalog reads;
