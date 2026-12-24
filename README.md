@@ -343,7 +343,7 @@ counts report it as `excluded after listing`). A `--root` at or under one
 of them is never listed: it appears in the needs-attention review as
 `root is at or under the Shelf, a legacy Shelf, or the merged root, which
 the catalog never walks`, naming the covering path. Comparison is by whole
-path segment after a `146.226.147.140:` host prefix is stripped, so
+path segment after a `192.0.2.10:` host prefix is stripped, so
 `/volume6/Archive8` never excludes `/volume6/Archive8_12TB/x`. A
 `nas.yaml` without those keys excludes nothing.
 
@@ -385,7 +385,7 @@ on the Workbench so both sides reach the same identity.
 Each row records: the identity cells (`site`, `transect`, `year`,
 `season_token`) from the parsed name, `original_videos` (every source file
 in the set, `;`-joined per the registry's multi-part convention), the
-Archive-facing `video_location` as `146.226.147.140:<absolute Archive
+Archive-facing `video_location` as `192.0.2.10:<absolute Archive
 path>`, and `video_size_gb` summed from the sizes the ssh listing reports.
 The catalog runs no ffprobe pass (the files are remote), so duration and
 container/codec facts stay blank until the real ingest runs. Every write

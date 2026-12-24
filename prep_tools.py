@@ -261,7 +261,7 @@ def ruling_folder_name(nas_path):
     """The last segment of the folder a ruling's file sits in.
 
     Example:
-        ruling_folder_name("146.226.147.140:/volume2/x/TCRMP_2024_PBL/a.MP4") -> "TCRMP_2024_PBL"
+        ruling_folder_name("192.0.2.10:/volume2/x/TCRMP_2024_PBL/a.MP4") -> "TCRMP_2024_PBL"
     """
     path = nas_path.split(":", 1)[1] if RULING_NAS_PATH.match(nas_path) else nas_path
     return os.path.basename(os.path.dirname(path))

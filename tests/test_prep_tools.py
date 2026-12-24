@@ -227,7 +227,7 @@ class MergeVerificationTests(unittest.TestCase):
 RULED_BY = "LO"
 RULED_AT = "2026-09-14T16:26:00-04:00"
 RULED_AT_AST = "2026-09-14 16:26 AST"
-NAS_HOST = "146.226.147.140"
+NAS_HOST = "192.0.2.10"
 ANNUAL_03 = "/volume4/Archive6_16TB/TCRMP_2024Annual/encoded/TCRMP_2024Annual_03"
 ANNUAL_04 = "/volume4/Archive6_16TB/TCRMP_2024Annual/encoded/TCRMP_2024Annual_04"
 ANNUAL_EXTRA = "/volume4/Archive6_16TB/TCRMP_2024Annual/encoded/TCRMP_2024Annual_EXTRA"

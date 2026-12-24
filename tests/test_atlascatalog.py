@@ -7,7 +7,7 @@ goes to a temporary root through VICARIUS_3D_REGISTRY_ROOT plus a reload.
 Run: cd /mnt/rip/vicarius_drive/vicarius/modules/tcrmp_3d_atlas/github_repo
      && python3 -m unittest discover -s tests -q
 """
-import contextlib, csv, fnmatch, importlib, io, os, posixpath, shlex, shutil, subprocess, sys, tempfile, threading, time, unittest
+import contextlib, csv, fnmatch, importlib, io, os, posixpath, re, shlex, shutil, subprocess, sys, tempfile, threading, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -18,7 +18,7 @@ import prep_tools
 import registry
 
 GB = 1_000_000_000
-HOST = "146.226.147.140"
+HOST = "192.0.2.10"
 ROOT_2024 = "/volume4/Archive6_16TB/2024_annual"
 ROOT_2025 = "/volume2/Archive9_10TB/2025_pbl"
 
@@ -253,7 +253,7 @@ class AtlasCatalogTests(_CatalogCase):
             captured["cmd"] = cmd
             return subprocess.CompletedProcess(cmd, 0, "", "")
 
-        ssh = atlascatalog.SSH("146.226.147.140", "driver_svc", "/fake/driver_svc_key")
+        ssh = atlascatalog.SSH("192.0.2.10", "driver_svc", "/fake/driver_svc_key")
         real_subprocess_run = atlascatalog.subprocess.run
         atlascatalog.subprocess.run = fake_subprocess_run
         try:
@@ -306,7 +306,7 @@ class AtlasCatalogTests(_CatalogCase):
         atlascatalog.catalog_roots([root], ssh, actor="catalog")
 
         row = self.r.get("MRS_T1_2024_pbl")
-        self.assertEqual(row["video_location"], f"146.226.147.140:{root}")
+        self.assertEqual(row["video_location"], f"192.0.2.10:{root}")
 
     def test_nested_path_recursed_and_included_in_video_location(self):
         root = "/volume5/Archive7_16TB/2023_annual"
@@ -318,7 +318,7 @@ class AtlasCatalogTests(_CatalogCase):
         self.assertEqual(needs_attention, [])
         row = self.r.get("MRS_T1_2023ann")
         self.assertIsNotNone(row)
-        self.assertEqual(row["video_location"], f"146.226.147.140:{root}/MRS_T1")
+        self.assertEqual(row["video_location"], f"192.0.2.10:{root}/MRS_T1")
 
     # --- part-set grouping ----------------------------------------------
 
@@ -512,10 +512,10 @@ class AtlasCatalogTests(_CatalogCase):
         os.close(fd)
         self.addCleanup(os.remove, path)
         with open(path, "w") as f:
-            f.write("host: 146.226.147.140\nuser: driver_svc\nkey: /fake/key\n"
+            f.write("host: 192.0.2.10\nuser: driver_svc\nkey: /fake/key\n"
                      "source_roots:\n  - /volume4/Archive6_16TB\n")
         cfg = atlascatalog.load_nas_config(path)
-        self.assertEqual(cfg["host"], "146.226.147.140")
+        self.assertEqual(cfg["host"], "192.0.2.10")
         self.assertEqual(cfg["source_roots"], ["/volume4/Archive6_16TB"])
 
     def test_main_cli_dry_run_wires_config_source_roots_without_network(self):
@@ -524,7 +524,7 @@ class AtlasCatalogTests(_CatalogCase):
         self.addCleanup(os.remove, cfg_path)
         root = "/volume4/Archive6_16TB/2024_annual"
         with open(cfg_path, "w") as f:
-            f.write(f"host: 146.226.147.140\nuser: driver_svc\nkey: /fake/key\n"
+            f.write(f"host: 192.0.2.10\nuser: driver_svc\nkey: /fake/key\n"
                      f"source_roots:\n  - {root}\n")
 
         listings = {root: [("TCRMP20240412_3D_MRS_T1.MP4", 5_000_000_000)]}
@@ -577,7 +577,7 @@ class AtlasCatalogTests(_CatalogCase):
         self.addCleanup(os.remove, cfg_path)
         root = "/volume4/Archive6_16TB/2024_annual"
         with open(cfg_path, "w") as f:
-            f.write(f"host: 146.226.147.140\nuser: driver_svc\nkey: /fake/key\n"
+            f.write(f"host: 192.0.2.10\nuser: driver_svc\nkey: /fake/key\n"
                      f"source_roots:\n  - {root}\n")
 
         # A bad name, so there IS something the report would otherwise hold.
@@ -3126,7 +3126,7 @@ class RulingTests(_CatalogCase):
         self.assertEqual(problems, [])
         self.assertGreaterEqual(len(lines), 1)
         self.assertTrue(all(l["ruling"] in registry.RULING_VALUES for l in lines))
-        self.assertTrue(all(l["nas_path"].startswith(HOST + ":/") for l in lines))
+        self.assertTrue(all(re.match(r"^[^:/]+:/", l["nas_path"]) for l in lines))
 
     # --- the command line ---------------------------------------------------------
 
@@ -3259,6 +3259,7 @@ class RulingFileToleranceTests(_CatalogCase):
         """End to end through the command line with the real rulings file
         (read only) over a fake listing of exactly the files it rules on."""
         lines, _problems = atlascatalog.load_rulings(LIVE_RULINGS_CSV)
+        live_host = lines[0]["nas_path"].split(":", 1)[0]
         listings = {}
         for line in lines:
             path = line["nas_path"].split(":", 1)[1]
@@ -3268,7 +3269,7 @@ class RulingFileToleranceTests(_CatalogCase):
         os.close(fd)
         self.addCleanup(os.remove, cfg)
         with open(cfg, "w") as fh:
-            fh.write(f"host: {HOST}\nuser: driver_svc\nkey: /fake/key\nsource_roots:\n")
+            fh.write(f"host: {live_host}\nuser: driver_svc\nkey: /fake/key\nsource_roots:\n")
             fh.writelines(f"  - {volume}\n" for volume in sorted(listings))
         output = self._main(["--nas-config", cfg, "--dry-run", "--rulings", LIVE_RULINGS_CSV], listings)
         self.assertIn(f"rulings: {LIVE_RULINGS_CSV} ({len(lines)} rulings)", output)

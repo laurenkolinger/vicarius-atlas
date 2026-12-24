@@ -178,7 +178,7 @@ PROCESSING_FOLDER_GLOB = "*_T[0-9]*_3D"
 # are escaped so the pattern matches that path and nothing else.
 FIND_PATTERN_ESCAPES = "\\*?["
 FIND_PRINTF = r"%s\0%P\0"
-# A NAS path may arrive as the registry writes a location ("146.226.147.140:/volume6/...")
+# A NAS path may arrive as the registry writes a location ("192.0.2.10:/volume6/...")
 # or as ssh spells a target ("user@host:/volume6/..."); the prefix goes before
 # any path comparison.
 HOST_PREFIX_PATTERN = re.compile(r"^[^/]+:(?=/)")
