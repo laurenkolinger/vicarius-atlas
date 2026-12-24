@@ -235,6 +235,24 @@ variable (default `/mnt/rip/vicarius_drive/vicarius`), so `PYTHONPATH` needs
 no manual setup. `atlasingest.py` and `prep_tools.py` also shell
 out to `ffprobe` and `ffmpeg`, which must be on `PATH`.
 
+### Checks
+
+`bash tests/run_checks.sh quick` runs every test of this module, from this
+folder, in about one minute; `full` runs the same suite. The script uses
+`/usr/bin/python3` unless the environment variable `VICARIUS_MODULE_PYTHON`
+names another interpreter. No test reaches the storage server, a graphics card
+or the real registry: the catalog tests hand `atlascatalog.SSH` a fake listing
+runner, every registry write goes to a temporary folder through
+`VICARIUS_3D_REGISTRY_ROOT`, and the prep and ingest tests make 64-pixel clips
+with `ffmpeg` on the processor. `tests/test_cli_contract.py` pins the flags of
+the three scripts, which the driver's ingest stage names when it builds their
+command lines.
+
+`module.yaml` declares what this module needs beyond its own folder
+(`contract: 2`): the driver module, whose `config/nas.yaml` the catalog reads;
+the programs `ffmpeg`, `ffprobe` and `ssh`; no graphics card; and the platform
+tree, found through `VICARIUS_ROOT`. `checks:` there names the script above.
+
 ## How it works inside
 
 The atlas blueprint (`vicarius_ui_os/atlas_views.py`) answers every route by
