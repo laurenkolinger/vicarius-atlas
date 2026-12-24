@@ -304,30 +304,29 @@ Configuration
 works entirely on a local folder already on this machine: it never opens an
 ssh connection or reads `nas.yaml`, so it needs no NAS provisioning.
 
-The catalog never walks or catalogues two configured paths, whatever source
-root holds them: the Shelf (`defaults.shelf_root` in `nas.yaml`, where the
-driver deposits processing folders) and the merged root (`merged_root`,
-where merged recordings are deposited). Since 2026-10-21 the Shelf is
-`/volume5/Archive10_20TB/driver_deposits`, inside the merged root
-`/volume5/Archive10_20TB`, and neither sits under a source root. The earlier
-Shelf, `/volume6/Archive8_12TB/driver_deposits`, is listed under
-`legacy_shelf_roots`, where its deposits stay; the catalog does not read that
-key (`EXCLUDED_ROOT_KEYS` in `atlascatalog.py`), and the folder sits inside
-the source root `/volume6/Archive8_12TB`, so only the processing-folder rule
-below keeps a catalog run out of the deposited processing folders there. On
-2026-09-14, when that folder was the Shelf, a dry run over `source_roots`
-reported 61,216 deposited frames, scripts and byte-code files as names that
-do not match, beside 46 other findings. Two layers keep the excluded paths
-out: the `find` prunes them on the NAS (one `-path` term per excluded
-path under the root being listed, beside the Synology `@eaDir` and
-`#recycle` prune), and `catalog()` drops anything still listed under one of
-them (the run's counts report it as `excluded after listing`). The catalog
-never lists a `--root` at or under one of them: the root appears in the
-needs-attention review as `root is at or under the Shelf or the merged root, which the
-catalog never walks`, naming the covering path. The catalog compares whole
-path segments after stripping a `146.226.147.140:` host prefix, so
-`/volume6/Archive8` never excludes `/volume6/Archive8_12TB/x`. A `nas.yaml`
-without those keys excludes nothing.
+Three things in `nas.yaml` are never walked or catalogued, whatever source
+root holds them: the Shelf (`defaults.shelf_root`, where the driver
+deposits processing folders), every earlier Shelf the driver has since
+moved away from (`legacy_shelf_roots`, a list: a pull-back, a return to the
+Shelf and a Voyager 2 or VIGIL read still reach a transect shelved there,
+but the catalog does not), and the merged root (`merged_root`, where merged
+recordings are deposited). The driver moved the Shelf to
+`/volume5/Archive10_20TB/driver_deposits` on 2026-10-21 and listed the old
+one, `/volume6/Archive8_12TB/driver_deposits`, under `legacy_shelf_roots`;
+that path sits inside the source root `/volume6/Archive8_12TB`, and on
+2026-09-14, before the move, a dry run over `source_roots` reported 61,216
+deposited frames, scripts and byte-code files as names that do not match,
+beside 46 other findings. Two layers keep them out: the `find` prunes them
+on the NAS (one `-path` term per excluded path under the root being
+listed, beside the Synology `@eaDir` and `#recycle` prune), and
+`catalog()` drops anything still listed under one of them (the run's
+counts report it as `excluded after listing`). A `--root` at or under one
+of them is never listed: it appears in the needs-attention review as
+`root is at or under the Shelf, a legacy Shelf, or the merged root, which
+the catalog never walks`, naming the covering path. Comparison is by whole
+path segment after a `146.226.147.140:` host prefix is stripped, so
+`/volume6/Archive8` never excludes `/volume6/Archive8_12TB/x`. A
+`nas.yaml` without those keys excludes nothing.
 
 The catalog never reads inside a processing folder, whatever root holds it:
 a directory named `processing` or `frames` (either case), one named
@@ -394,9 +393,11 @@ root>]... [--overrides <path>] [--rulings <path> | --no-rulings]
 [--name-variant demo|3ddemo]... [--dry-run]`.
 With no `--root`, the season roots come from `--nas-config`'s `source_roots`
 (default: the driver's `driver/github_repo/config/nas.yaml`, whose
-`defaults.shelf_root` and `merged_root` are the paths never walked; the run
-prints them as `never walked:` before listing anything, then `never read
-inside: processing folders` and which rulings file it read). `--rulings <path>` reads the rulings from another file than `catalog_rulings.csv`
+`defaults.shelf_root`, `legacy_shelf_roots` and `merged_root` name the
+paths never walked; the run prints them as `never walked:` before listing
+anything, then `never read inside: processing folders` and which rulings
+file it read). `--rulings <path>` reads the rulings from another file than
+`catalog_rulings.csv`
 beside the registry; `--no-rulings` ignores them (every ruled file is then
 read by its name alone). `--dry-run` computes and prints everything without
 writing to the registry or the needs-attention report's underlying data.

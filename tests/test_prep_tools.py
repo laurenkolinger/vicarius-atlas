@@ -151,6 +151,29 @@ class MergeVerificationTests(unittest.TestCase):
         self.assertIn("verified", row["reason"])
         self.assertIn("parts deleted", row["reason"])
 
+    def test_the_row_names_every_part_in_join_order_with_its_own_duration(self):
+        """Once the parts are deleted, the log row is the only record of what the merged file holds.
+
+        Three parts of three lengths, so a duration paired with the wrong part
+        or a list in any order but the join's shows in the row."""
+        for name in self.parts:
+            os.remove(os.path.join(self.d, name))
+        parts = [f"TCRMP20240412_3D_MRS_T1_{n}.MP4" for n in (1, 2, 3)]
+        for name, frames in zip(parts, (10, 30, 20)):
+            subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
+                            "-i", "testsrc=size=64x64:rate=10", "-frames:v", str(frames), "-c:v", "libx264",
+                            os.path.join(self.d, name)], check=True)
+        durations = [round(prep_tools._duration(os.path.join(self.d, name)), 2) for name in parts]
+        self.assertEqual(len(set(durations)), 3, f"the case needs three different lengths, got {durations}")
+        prep_tools.apply(self.d, prep_tools.plan(self.d), self.log)
+        row = [r for r in self._rows() if r["output"] == "TCRMP20240412_3D_MRS_T1.MP4"][0]
+        self.assertEqual(row["action"], "merge")
+        self.assertEqual(row["inputs"], ";".join(parts))
+        joined = "joined in this order: " + ", ".join(f"{p} ({d} s)" for p, d in zip(parts, durations))
+        self.assertTrue(row["reason"].startswith("3 parts numbered 1 to 3 "), row["reason"])
+        self.assertIn(f"; {joined}; verified (merged ", row["reason"])
+        self.assertTrue(row["reason"].endswith("; parts deleted"), row["reason"])
+
     def test_unverified_merge_keeps_the_parts_and_says_so(self):
         # Make the probe lie about the merged file: report half the duration
         # the parts add up to, the shape a truncated concat has.
@@ -179,6 +202,10 @@ class MergeVerificationTests(unittest.TestCase):
         self.assertEqual(row["action"], "merge unverified")
         self.assertIn("merged", row["reason"])
         self.assertIn("Parts kept", row["reason"])
+        # a held-back merge names what it joined too, each part at its real length
+        durations = [round(real_duration(os.path.join(self.d, name)), 2) for name in self.parts]
+        joined = "joined in this order: " + ", ".join(f"{p} ({d} s)" for p, d in zip(self.parts, durations))
+        self.assertIn(f"; {joined}; merge unverified: ", row["reason"])
 
     def test_keep_parts_never_deletes_even_when_verified(self):
         prep_tools.apply(self.d, prep_tools.plan(self.d), self.log, keep_parts=True)
@@ -189,6 +216,7 @@ class MergeVerificationTests(unittest.TestCase):
         row = [r for r in self._rows() if r["output"] == "TCRMP20240412_3D_MRS_T1.MP4"][0]
         self.assertEqual(row["action"], "merge")
         self.assertIn("--keep-parts", row["reason"])
+        self.assertIn(f"; joined in this order: {self.parts[0]} (", row["reason"])
 
 
 # --- rulings ---------------------------------------------------------------
@@ -370,6 +398,7 @@ class RulingsApplyToTheFolder(unittest.TestCase):
             listed.append(os.path.basename(path))
             return real(path)
 
+        durations = {name: round(prep_tools._duration(os.path.join(folder, name)), 2) for name in on_disk}
         prep_tools.concat_list_line = recording
         try:
             prep_tools.apply(folder, actions, os.path.join(folder, "prep_log.csv"))
@@ -380,6 +409,9 @@ class RulingsApplyToTheFolder(unittest.TestCase):
         row = self._rows(folder)[0]
         self.assertEqual(row["action"], "merge")
         self.assertEqual(row["inputs"], ";".join(ruled_order))
+        # the reason lists the parts in the order ffmpeg was handed them, not in name order
+        self.assertIn("joined in this order: " + ", ".join(f"{name} ({durations[name]} s)" for name in listed),
+                      row["reason"])
         self.assertIn(f"{on_disk[2]} as part 1", row["reason"])
         self.assertIn(f"{on_disk[0]} as part 3", row["reason"])
 

@@ -725,7 +725,9 @@ def _merge(folder, inputs, output, keep_parts=False):
     """Concat `inputs` into `output`, then delete the parts only if the merge
     verified. Returns a dict describing what happened:
     {"verified": bool, "merged_s": float, "parts_s": float, "tolerance_s":
-    float, "deleted": bool}.
+    float, "deleted": bool, "part_durations_s": [float, ...]}, the last
+    holding each part's own duration in `inputs` order, the order the
+    concat list hands them to ffmpeg.
     """
     paths = [os.path.join(folder, name) for name in inputs]
     codecs = {name: _codec_name(path) for name, path in zip(inputs, paths)}
@@ -783,7 +785,8 @@ def _merge(folder, inputs, output, keep_parts=False):
             os.remove(path)
         deleted = True
     return {"verified": ok, "merged_s": round(merged_s, 2), "parts_s": round(expected, 2),
-            "tolerance_s": round(tolerance, 2), "deleted": deleted}
+            "tolerance_s": round(tolerance, 2), "deleted": deleted,
+            "part_durations_s": [round(d, 2) for d in part_durations]}
 
 
 def apply(folder, actions, log_path, keep_parts=False):
@@ -803,6 +806,12 @@ def apply(folder, actions, log_path, keep_parts=False):
     parts stay on disk and the row is logged with action "merge unverified"
     and both numbers in its reason, so the operator can compare the two files
     themselves. `keep_parts=True` never deletes, verified or not.
+
+    Every merge row's reason, verified or not, also names the parts in the
+    order they were joined, each with its own duration ("joined in this
+    order: <part 1> (300.0 s), <part 2> (298.5 s)"), so the row says what
+    the merged file was made from once the parts are gone; the driver copies
+    that reason into the registry sidecar beside the merged file's path.
     """
     # On content, not existence: opening in append mode below CREATES the file,
     # so a run killed during its first merge left prep_log.csv at zero bytes and
@@ -838,19 +847,22 @@ def apply(folder, actions, log_path, keep_parts=False):
                                      keep_parts=keep_parts)
                     numbers = (f"merged {result['merged_s']} s against parts "
                                f"{result['parts_s']} s, tolerance {result['tolerance_s']} s")
+                    joined = "joined in this order: " + ", ".join(
+                        f"{name} ({seconds} s)" for name, seconds in zip(action["inputs"], result["part_durations_s"]))
                     if not result["verified"]:
                         logged_action = "merge unverified"
                         logged_reason = (
-                            f"{action['reason']}; merge unverified: {numbers}. Parts kept; "
+                            f"{action['reason']}; {joined}; merge unverified: {numbers}. Parts kept; "
                             f"compare the files by hand before deleting anything"
                         )
                         print(f"  merge unverified: {numbers}")
                         print(f"  parts kept: {', '.join(action['inputs'])}")
                     elif not result["deleted"]:
-                        logged_reason = f"{action['reason']}; verified ({numbers}); parts kept (--keep-parts)"
+                        logged_reason = (f"{action['reason']}; {joined}; verified ({numbers}); "
+                                         f"parts kept (--keep-parts)")
                         print(f"  verified: {numbers}; parts kept (--keep-parts)")
                     else:
-                        logged_reason = f"{action['reason']}; verified ({numbers}); parts deleted"
+                        logged_reason = f"{action['reason']}; {joined}; verified ({numbers}); parts deleted"
                         print(f"  verified: {numbers}; parts deleted")
                 elif kind == "rename":
                     src = os.path.join(folder, action["inputs"][0])
