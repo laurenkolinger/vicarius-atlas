@@ -39,10 +39,12 @@ display_name: "ATLAS"                   # short human title on the UI card; REQU
 tags: ["TCRMP", "3D"]                    # filter chips; REQUIRED
 hidden: false
 hidden_reason: ""
-version: "2.0.0"
+version: "2.1.0"
 description: "Live, editable view of every TCRMP 3D transect timepoint in the platform registry: identity, ingest facts, step 1 progress and scale, manual-edit and step 2 status, locations and sizes, a console tail for whatever is running, the timepoint matrix with Start manual edit, and badges on the rows a person acts on (v1 done, edit review, manual scale needed). Reads and writes vicarius/_METADATA/3d/registry.py on every request; edits (season token, readable id, process, notes, locations) are logged to the registry event log and never clobbered by a rerun of ingest."
 author: "Lauren K Olinger"
 created: "2026-06-24"
+
+contract: 2
 
 # Classification: status/edit dashboard over a shared platform registry, not a
 # data pipeline stage.
@@ -80,12 +82,59 @@ inputs:
 outputs: []
 
 runtime:
+  # No environment of its own. The page runs inside the desktop's process, and
+  # the three scripts in this folder (prep_tools.py, atlasingest.py,
+  # atlascatalog.py) run under /usr/bin/python3 by hand or under the driver's
+  # interpreter in a Voyager turn. /usr/bin/python3 (3.12, PyYAML 6.0.1) runs
+  # the test suite green.
+  env:
+    kind: "core"
   python_version: ">=3.10"     # runs inside the vicarius_ui_os process, not its own interpreter
   gpu_required: false
   external_software: "A web browser. Runs inside the already-serving vicarius_ui_os desktop (port 5090); no separate process, port, or launch."
   dependencies: "vicarius_ui_os's own Flask app, plus the shared library at vicarius/_METADATA/3d (registry.py, naming3d.py) on sys.path. No install of its own."
   tested_os: "Ubuntu 22.04"
   estimated_time: "live view; rows refresh every 15s, the active console tail every 5s, nothing to wait on"
+
+# ------------------------------------------------------------------------------
+# NEEDS, LOCATIONS, CHECKS, PORTS (contract 2)
+# ------------------------------------------------------------------------------
+# What an installer must supply beyond this folder. The driver is needed
+# because the catalog reads the storage server's host, account, key path and
+# season roots from the driver's config/nas.yaml (the --nas-config default);
+# the key itself is provisioned with the driver and is in no keyring, so
+# credentials is empty. ffmpeg and ffprobe serve prep and ingest; ssh serves
+# the catalog's read-only listing.
+needs:
+  modules: ["driver"]
+  programs:
+    - name: "ffmpeg"
+      probe: "ffmpeg -version"
+    - name: "ffprobe"
+      probe: "ffprobe -version"
+    - name: "ssh"
+      probe: "ssh -V"
+  credentials: []
+  gpu: "none"
+
+# The one folder outside this clone the scripts find through a variable. The
+# catalog's --nas-config default sits under it and is still a fixed path in
+# atlascatalog.py (DEFAULT_NAS_CONFIG); the flag changes it per run.
+locations:
+  platform_root:
+    env: "VICARIUS_ROOT"
+    default: "/mnt/rip/vicarius_drive/vicarius"
+    kind: "config"
+    purpose: "The platform tree. The three scripts put its _METADATA/3d folder (the registry library: registry.py and naming3d.py) on the import path, and the registry files they read and write sit beside that library."
+
+# Both levels run the whole suite (about one minute on the processor, no card,
+# no network, a temporary registry folder).
+checks:
+  quick: "tests/run_checks.sh quick"
+  full: "tests/run_checks.sh full"
+
+# No port: the page is served by the desktop on its own port.
+ports: []
 
 # ------------------------------------------------------------------------------
 # VICARIUS UI - atlas style
