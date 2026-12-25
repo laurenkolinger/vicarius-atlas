@@ -245,7 +245,7 @@ STORE_TREE_ROOT_REASON = ("root is at or under a 3D store tree (working copies, 
                           "which holds builds, not raw video, and the catalog never walks")
 STORE_TREE_ROOT_DETAIL = "under {covering} (a store tree of the places settings); nothing here was listed"
 STORE_TREES_UNREADABLE = ("The 3D store trees could not be read through the path library ({reason}), so this run "
-                          "never walks only the fixed list from nas.yaml.")
+                          "leaves out only the fixed list from nas.yaml.")
 PROCESSING_ROOT_REASON = "root is inside a processing folder, which the catalog never reads"
 # A folder holding this file is a Voyager 1 project (its frames, bundle and
 # reports live beside it), never a season folder: the whole subtree is dropped
@@ -2001,7 +2001,7 @@ def store_tree_roots():
         settings = library.load_settings()
         source = settings.source_path
         trees = _check_excluded([root for _store, _place, root in library.store_tree_roots(settings)])
-    except (ImportError, OSError, TypeError, ValueError) as exc:   # layout3d.LayoutError is a ValueError
+    except (ImportError, OSError, TypeError, ValueError, AttributeError) as exc:   # LayoutError is a ValueError
         reason = " ".join(str(exc).split()).rstrip(".")
         return (), source, STORE_TREES_UNREADABLE.format(reason=reason)
     return trees, source, None
