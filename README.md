@@ -750,6 +750,73 @@ active, 30 s otherwise; a lane's own console tail reads
 atlas page ignores that key, since the three driver-run sections above
 already show the same batches through `GET /atlas/api/progress`.
 
+### Storage
+
+The Space footer also shows the 3D stores: the places on the storage server
+where the Voyager program keeps its folders. Each place has a role, and the
+places settings file
+`/mnt/rip/vicarius_drive/vicarius/_METADATA/3d/places3d.json` says which
+shared folder holds which role. The three roles:
+
+- **working**: the whole Voyager 1 project folder of a transect while it is
+  built, edited in Start manual edit and run through Voyager 2, with its
+  frames as filmed (today the shared folder `TCRMP_3D_working` on volume 1).
+- **finished**: each closed season as its own project, its frames
+  compressed without loss, filled in the order the settings list the places.
+- **products**: the sealed product folder of each season, once a person
+  approves it in ATLAS.
+
+Each place of every role gets one card, the same card the ATLAS Now strip
+and the Voyager progress window show. A card carries the role chip, the
+shared folder's name, its free space and size, the space used, the reserve
+(the free space VICARIUS never writes into, so the home folders and other
+work on a shared volume keep their room), the bytes VICARIUS holds there
+(the sum of the place's current lines in the copies index), and the
+transects that still fit: the free space above the reserve divided by the
+size of one four-season transect in that role, which the settings name
+(555 GB working, 343 GB finished and 72 GB of products in the committed
+settings). Each place is read at most once every 10 minutes over the
+driver's login; the last reading is kept in
+`~/.local/state/vicarius/3d_stores/desktop_space_readings.json` on this
+machine's own disk, and a card whose figure is older than that, or whose
+last reading failed, carries a stale tag with the time of its figure.
+
+The colours follow the room lines of the settings (`room_chips`): green
+while 10 transects or more still fit, amber under 10, red under 3. A card
+is red too when the free space is under the reserve, when the place cannot
+be read (a red card never shows a guessed figure as current), and after a
+failed write test (the driver writes a small file to the place, reads it
+back and removes it, when the place takes a role and once a day). An amber
+or red card says why in one sentence. A settings file that cannot be read
+(a hand edit gone wrong, a file of the old format) shows one red card,
+**Store settings**, with the sentence that names the file and the key, and
+every other card stays.
+
+What waits when a place is red:
+
+- a red working place refuses the Start of a Voyager 1 batch, with a
+  sentence naming the place, its free space, the need and the reserve;
+- when every finished place is red, Voyager 2's closing step waits before
+  it starts, the transect staying whole and checked on the working place,
+  and carries on by itself within 10 minutes once a place has room;
+- a red products place holds Approve the same way, the sealed folder
+  waiting on this machine.
+
+To add a drive: install it and make its shared folder by the drive
+procedure `/mnt/rip/vicarius_drive/vicarius/_DOCS/SOPs/SERVER_DRIVE_INSTALL_SOP.md`,
+then add it in the control panel's Stores pane in admin mode (its shared
+folder's name, its reserve and its role). VICARIUS runs the write test and
+saves the place only when the test passes; the place joins the end of its
+role's list, and its card appears here within one refresh, with no
+restart.
+
+The store cards come from the `space` readings of `GET /atlas/api/now`
+that carry a `role_chip` key (also `roles`, `share`, `reserve_bytes`,
+`held_bytes`, `transects_fit`, `estimate_gb`, `chip`, `sentence` and
+`write_test`), made by the desktop's one space probe,
+`/mnt/rip/vicarius_drive/vicarius_ui_os/space_probe.py`; the settings error
+card is the reading whose `place` is `Store settings`.
+
 ### Focus and columns follow the step
 
 Focus, Hidden rows, Columns follow the step, the refresh button, Column
