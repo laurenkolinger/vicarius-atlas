@@ -30,7 +30,21 @@ not listed as noise). A file whose name DOES parse but is corrupted or
 truncated (ffprobe fails to open it) is reported skipped with the ffprobe
 error and does not stop the rest of the folder from ingesting.
 
-CLI: `python3 atlasingest.py <folder> [--dry-run]`.
+A driver turn names its own rows with `--only-ids` (Python: `only_ids=`). Then
+only a video whose registry row carries one of those readable ids is created or
+updated; a video of any other row is left alone: it is not probed, its row
+gains no event, it does not count as a skipped recording, and it is named on a
+`LEFT ALONE:` line. The row a video belongs to is found as above (by the id its
+name gives, else by `original_videos` after a rename), and the id that row
+carries now is the one checked against the list. Under `--only-ids` a file name
+holding a control or separator character (a newline in its extension still
+parses) is not ingested. A call without `--only-ids`, which every turn made
+before the list existed sends, ingests every video in the folder as it always
+has. Every name and reason printed has its unprintable characters escaped, so a
+file name can never forge a line of the driver log.
+
+CLI: `python3 atlasingest.py <folder> [--dry-run | --apply] [--only-ids ID,ID,...]`.
+`--apply` writes, which is also what a call without `--dry-run` does.
 """
 import argparse
 import json
@@ -57,6 +71,15 @@ NON_VIDEO_EXTENSIONS = {".csv", ".txt", ".md", ".log"}
 # exited zero however many it skipped, so the Carousel, which reads the exit
 # code and nothing else, recorded the season as ingested.
 EXIT_SKIPPED = 2
+# Result status of a video whose registry row is not one of the rows a turn
+# listed with --only-ids, and the prefix of the line that names it. Such a file
+# is another row's business, so it neither stops the season nor counts as a
+# recording the registry is missing.
+STATUS_LEFT_ALONE = "left_alone"
+LEFT_ALONE_PREFIX = "LEFT ALONE: "
+NOT_INGESTED_PREFIX = "NOT INGESTED: "
+ONLY_IDS_SEPARATOR = ","
+ID_FORM = "SITE_T#_YYYYann or SITE_T#_YYYY_pbl"
 
 
 def probe(path):
@@ -121,11 +144,175 @@ def _row_for_video(name, site, transect):
     return None
 
 
-def ingest_folder(folder, actor="ingest", dry_run=False):
-    """Ingest every video in `folder` into the registry. Returns one result dict per
-    file: {"file", "readable_id", "status" ("created"|"updated"|"skipped"), "reason"}.
-    `dry_run=True` computes and reports everything but never writes to the registry.
+def parse_only_ids(text):
+    """Read the comma list of readable ids given to --only-ids.
+
+    Parameters:
+        text: the flag's value, e.g. "TEST_T1_2023ann,TEST_T1_2024_pbl". Spaces
+            around an entry are dropped; a repeated id counts once.
+
+    Returns:
+        A frozenset of readable ids.
+
+    Raises:
+        ValueError: when the list is empty, holds an empty entry, or an entry
+            that is not a readable id; the message names it.
+
+    Example:
+        parse_only_ids(" TEST_T1_2023ann ,TEST_T1_2023ann") -> frozenset({"TEST_T1_2023ann"})
     """
+    if not isinstance(text, str):
+        raise TypeError(f"--only-ids takes a comma list of readable ids as text, got {type(text).__name__}")
+    entries = [entry.strip() for entry in text.split(ONLY_IDS_SEPARATOR)]
+    if any(entry == "" for entry in entries):
+        raise ValueError(f"--only-ids {text!r} holds an empty entry; give the turn's readable ids "
+                         f"separated by single commas, so nothing was written")
+    return normalise_only_ids(entries)
+
+
+def normalise_only_ids(only_ids):
+    """Check a turn's list of readable ids and return it as a frozenset.
+
+    Parameters:
+        only_ids: an iterable of readable ids ("MRS_T1_2023ann"). A bare string is
+            refused, because it would read as one id per character.
+
+    Returns:
+        A frozenset of the ids, repeats dropped.
+
+    Raises:
+        TypeError: when `only_ids` is a string, is not iterable, or holds a non-string.
+        ValueError: when it is empty or an entry is not a readable id; the message names it.
+    """
+    if isinstance(only_ids, (str, bytes)):
+        raise TypeError(f"only_ids must be a list of readable ids, not the bare string {only_ids!r}")
+    try:
+        items = list(only_ids)
+    except TypeError as exc:
+        raise TypeError(f"only_ids must be a list of readable ids, got {type(only_ids).__name__}") from exc
+    if not items:
+        raise ValueError("only_ids names no row, so this turn would ingest nothing; nothing was written")
+    for item in items:
+        if not isinstance(item, str):
+            raise TypeError(f"each id in only_ids must be a string, got {type(item).__name__}")
+        if not naming3d.ID_PATTERN.match(item):
+            raise ValueError(f"only_ids entry {item!r} is not a readable id of the form {ID_FORM}; "
+                             f"nothing was written")
+    return frozenset(items)
+
+
+def _resolve_row(name, parsed, name_rid):
+    """The registry row video `name` belongs to: (row or None, the id it carries, renamed row or None).
+
+    The row is the one with the id the file name gives (`name_rid`); failing
+    that, a row ingested from this same file and renamed since (see
+    _row_for_video); failing both, none, and the id is `name_rid`."""
+    existing = registry.get(name_rid)
+    if existing is not None:
+        return existing, name_rid, None
+    renamed = _row_for_video(name, parsed["site"], parsed["transect"])
+    if renamed is not None:
+        return renamed, renamed["readable_id"], renamed
+    return None, name_rid, None
+
+
+def _left_alone(name, rid):
+    """The result for a video whose row `rid` is not one of the turn's rows."""
+    return {"file": name, "readable_id": rid, "status": STATUS_LEFT_ALONE,
+            "reason": f"row {rid} is not one of this turn's rows (--only-ids); its registry row was not touched"}
+
+
+def _write_row(folder, name, parsed, facts, existing, rid, renamed, actor, dry_run):
+    """Create or update row `rid` from video `name` and its ffprobe `facts`; returns the result dict."""
+    status = "updated" if existing is not None else "created"
+    fields = {
+        "original_videos": name,
+        "video_size_gb": facts["size_gb"],
+        "video_duration_s": facts["duration_s"],
+        "video_format": f"{facts['container']}/{facts['codec']}",
+    }
+    if renamed is None:
+        # Identity from the file name. Skipped for a row reached through a
+        # rename: that row's identity is what the operator corrected it to,
+        # and year is not an operator-protected column, so writing it back
+        # would undo half of the rename.
+        fields.update({
+            "site": parsed["site"],
+            "transect": parsed["transect"],
+            "year": parsed["date"][:4],
+            "season_token": naming3d.season_token(parsed["date"]),
+        })
+    if existing is None:
+        fields["ingested_at"] = registry.now()
+
+    if not dry_run:
+        # Identity + ffprobe facts: protect operator-edited cells (season
+        # token, readable id, process, notes) if this row already exists.
+        registry.upsert(rid, fields, actor, protect_operator=True)
+        # Location is not operator-owned: ingest is the authority on
+        # where the video currently sits, so this always overwrites it.
+        registry.upsert(rid, {"video_location": folder, "video_location_verified": registry.now()},
+                         actor, protect_operator=False)
+
+    reason = "" if renamed is None else "matched an existing row renamed after an earlier ingest"
+    return {"file": name, "readable_id": rid, "status": status, "reason": reason}
+
+
+def _ingest_parsed(folder, name, parsed, actor, dry_run, only_ids):
+    """Ingest one video whose name parsed; returns its result dict.
+
+    Without `only_ids` the steps are the ones this script has always taken:
+    part check, probe, then the row lookup and the write. With `only_ids` the
+    row is looked up first, so a video of another row is left alone before it
+    is probed, and a hostile file name of a listed row is refused."""
+    name_rid = naming3d.readable_id(parsed["site"], parsed["transect"], parsed["date"])
+    rid = name_rid
+    resolved = None
+    if only_ids is not None:
+        resolved = _resolve_row(name, parsed, name_rid)
+        rid = resolved[1]
+        if rid not in only_ids:
+            return _left_alone(name, rid)
+        if not name.isprintable():
+            return {"file": name, "readable_id": rid, "status": "skipped",
+                    "reason": "the file name holds a control or separator character; rename it and run again"}
+    if parsed["part"] is not None:
+        return {"file": name, "readable_id": rid, "status": "skipped",
+                "reason": "merge parts first (see atlasprep.md)"}
+    try:
+        facts = probe(os.path.join(folder, name))
+    except PROBE_ERRORS as exc:
+        return {"file": name, "readable_id": rid, "status": "skipped",
+                "reason": f"ffprobe failed: {_short_error(exc)}"}
+    if resolved is None:
+        # The review step the spec asks for includes renaming a row whose
+        # season was derived wrong, and a rename moves the key, so the row is
+        # also looked for by the video file it was ingested from.
+        resolved = _resolve_row(name, parsed, name_rid)
+    existing, rid, renamed = resolved
+    return _write_row(folder, name, parsed, facts, existing, rid, renamed, actor, dry_run)
+
+
+def ingest_folder(folder, actor="ingest", dry_run=False, only_ids=None):
+    """Ingest every video in `folder` into the registry.
+
+    Parameters:
+        folder: the prepared season folder.
+        actor: the name every registry event is signed with.
+        dry_run: True computes and reports everything but never writes to the registry.
+        only_ids: None (every video), or the readable ids of one turn's rows: only
+            those rows are created or updated, and a video of any other row gets
+            status "left_alone" (see normalise_only_ids for what is refused).
+
+    Returns:
+        One result dict per file: {"file", "readable_id", "status"
+        ("created"|"updated"|"skipped"|"left_alone"), "reason"}.
+
+    Raises:
+        TypeError, ValueError: from normalise_only_ids, before anything is read or written.
+    """
+    if only_ids is not None:
+        only_ids = normalise_only_ids(only_ids)
     folder = os.path.abspath(folder)
     results = []
     for name in sorted(os.listdir(folder)):
@@ -144,77 +331,38 @@ def ingest_folder(folder, actor="ingest", dry_run=False):
             results.append({"file": name, "readable_id": None, "status": "skipped",
                              "reason": "name does not match TCRMP{YYYYMMDD}_3D_{SITE}_{T#}"})
             continue
-
-        rid = naming3d.readable_id(parsed["site"], parsed["transect"], parsed["date"])
-        if parsed["part"] is not None:
-            results.append({"file": name, "readable_id": rid, "status": "skipped",
-                             "reason": "merge parts first (see atlasprep.md)"})
-            continue
-
-        try:
-            facts = probe(path)
-        except PROBE_ERRORS as exc:
-            results.append({"file": name, "readable_id": rid, "status": "skipped",
-                             "reason": f"ffprobe failed: {_short_error(exc)}"})
-            continue
-
-        existing = registry.get(rid)
-        renamed = None
-        if existing is None:
-            # The readable id derived from the file name is not the only place
-            # this video may already live: the review step the spec asks for
-            # includes renaming a row whose season was derived wrong, and a
-            # rename moves the key. Recomputing the id and finding nothing
-            # would create a second row for the same recording, and both would
-            # be selected for processing. So look for the row by what cannot
-            # be renamed: the video file it was ingested from, at the same
-            # site and transect.
-            renamed = _row_for_video(name, parsed["site"], parsed["transect"])
-            if renamed is not None:
-                existing, rid = renamed, renamed["readable_id"]
-        status = "updated" if existing is not None else "created"
-
-        fields = {
-            "original_videos": name,
-            "video_size_gb": facts["size_gb"],
-            "video_duration_s": facts["duration_s"],
-            "video_format": f"{facts['container']}/{facts['codec']}",
-        }
-        if renamed is None:
-            # Identity from the file name. Skipped for a row reached through a
-            # rename: that row's identity is what the operator corrected it to,
-            # and year is not an operator-protected column, so writing it back
-            # would undo half of the rename.
-            fields.update({
-                "site": parsed["site"],
-                "transect": parsed["transect"],
-                "year": parsed["date"][:4],
-                "season_token": naming3d.season_token(parsed["date"]),
-            })
-        if existing is None:
-            fields["ingested_at"] = registry.now()
-
-        if not dry_run:
-            # Identity + ffprobe facts: protect operator-edited cells (season
-            # token, readable id, process, notes) if this row already exists.
-            registry.upsert(rid, fields, actor, protect_operator=True)
-            # Location is not operator-owned: ingest is the authority on
-            # where the video currently sits, so this always overwrites it.
-            registry.upsert(rid, {"video_location": folder, "video_location_verified": registry.now()},
-                             actor, protect_operator=False)
-
-        reason = "" if renamed is None else "matched an existing row renamed after an earlier ingest"
-        results.append({"file": name, "readable_id": rid, "status": status, "reason": reason})
+        results.append(_ingest_parsed(folder, name, parsed, actor, dry_run, only_ids))
 
     return results
 
 
+def printable(text):
+    """`text` with every unprintable character written as its escape (a newline as \\n).
+
+    A file name can hold a newline; printed raw it would start a line of its own
+    in the driver log, which reads lines by their prefix."""
+    return "".join(ch if ch.isprintable() else ch.encode("unicode_escape").decode("ascii") for ch in text)
+
+
+def left_alone_lines(results):
+    """One LEFT ALONE line per video of another row, in folder order."""
+    return [f"{LEFT_ALONE_PREFIX}{printable(r['file'])} ({printable(r['reason'])})"
+            for r in results if r["status"] == STATUS_LEFT_ALONE]
+
+
+def exit_status(results):
+    """EXIT_SKIPPED when a video in the folder was not ingested, else 0; a left-alone video does not count."""
+    return EXIT_SKIPPED if any(r["status"] == "skipped" for r in results) else 0
+
+
 def _print_table(results):
+    """Print one line per result under a header, names and reasons escaped by printable()."""
     if not results:
         print("No files found.")
         return
     header = ("file", "readable_id", "status", "reason")
-    rows = [header] + [(r["file"], r["readable_id"] or "-", r["status"], r["reason"]) for r in results]
+    rows = [header] + [(printable(r["file"]), r["readable_id"] or "-", r["status"], printable(r["reason"]))
+                       for r in results]
     widths = [max(len(row[i]) for row in rows) for i in range(len(header))]
     for i, row in enumerate(rows):
         print("  ".join(cell.ljust(widths[j]) for j, cell in enumerate(row)))
@@ -222,31 +370,64 @@ def _print_table(results):
             print("  ".join("-" * widths[j] for j in range(len(header))))
 
 
-def main():
-    parser = argparse.ArgumentParser(
-        description="Deterministic, rerunnable ingest of a prepared video folder into the TCRMP 3D registry.")
-    parser.add_argument("folder", help="Prepared season folder of standard-named videos, e.g. 2024_annual")
-    parser.add_argument("--dry-run", action="store_true",
-                         help="Compute and report what would happen without writing to the registry")
-    args = parser.parse_args()
+def report(results, folder):
+    """Print the results table, the review instruction, every left-alone video and every skipped one.
 
-    if args.dry_run:
-        print("DRY RUN: nothing will be written to the registry.\n")
-
-    results = ingest_folder(args.folder, actor="ingest", dry_run=args.dry_run)
+    Each skipped video gets one NOT INGESTED line and each left-alone video one
+    LEFT ALONE line; the driver log picks the first kind out by its prefix."""
     _print_table(results)
     print()
     print(REVIEW_INSTRUCTION)
+
+    left_alone = left_alone_lines(results)
+    if left_alone:
+        print()
+        for line in left_alone:
+            print(line)
+        print(f"{len(left_alone)} video file(s) in {printable(folder)} belong to rows outside this turn "
+              f"and were left as they are.")
 
     skipped = [r for r in results if r["status"] == "skipped"]
     if skipped:
         print()
         for r in skipped:
-            print(f"NOT INGESTED: {r['file']} ({r['reason']})")
-        print(f"{len(skipped)} video file(s) in {args.folder} were not ingested and are in no "
+            print(f"{NOT_INGESTED_PREFIX}{printable(r['file'])} ({printable(r['reason'])})")
+        print(f"{len(skipped)} video file(s) in {printable(folder)} were not ingested and are in no "
               f"registry row. Each one is a recording this folder holds and the registry does "
               f"not know about.")
-        sys.exit(EXIT_SKIPPED)
+
+
+def _only_ids_arg(text):
+    """argparse type for --only-ids: parse_only_ids, its refusal shown as a usage error."""
+    try:
+        return parse_only_ids(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
+def main():
+    """Parse the command line, ingest the folder, print the report, exit EXIT_SKIPPED when a video was not ingested."""
+    parser = argparse.ArgumentParser(
+        description="Deterministic, rerunnable ingest of a prepared video folder into the TCRMP 3D registry.")
+    parser.add_argument("folder", help="Prepared season folder of standard-named videos, e.g. 2024_annual")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true",
+                      help="Compute and report what would happen without writing to the registry")
+    mode.add_argument("--apply", action="store_true",
+                      help="Write to the registry; a call without --dry-run writes too")
+    parser.add_argument("--only-ids", type=_only_ids_arg, default=None, metavar="ID,ID,...",
+                        help="Readable ids of one turn's rows, comma separated: only these rows are created "
+                             "or updated, and a video of any other row is left alone and listed")
+    args = parser.parse_args()
+
+    if args.dry_run:
+        print("DRY RUN: nothing will be written to the registry.\n")
+
+    results = ingest_folder(args.folder, actor="ingest", dry_run=args.dry_run, only_ids=args.only_ids)
+    report(results, args.folder)
+    status = exit_status(results)
+    if status:
+        sys.exit(status)
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 USAGE_EXIT = 2
 CHILD_TIMEOUT_S = 60
 PREP_FLAGS = ("--apply", "--log", "--keep-parts", "--name-variant", "--rulings")
-INGEST_FLAGS = ("folder", "--dry-run")
+INGEST_FLAGS = ("folder", "--dry-run", "--apply", "--only-ids")
 CATALOG_FLAGS = ("--nas-config", "--root", "--overrides", "--rulings", "--no-rulings", "--name-variant", "--dry-run")
 
 
