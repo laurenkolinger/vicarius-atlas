@@ -347,6 +347,25 @@ path segment after a `192.0.2.10:` host prefix is stripped, so
 `/volume6/Archive8` never excludes `/volume6/Archive8_12TB/x`. A
 `nas.yaml` without those keys excludes nothing.
 
+The 3D store trees are never walked or catalogued either: the working
+copies (`/volume1/TCRMP_3D_working`), the finished seasons
+(`/volume8/TCRMP_3D_Processing`) and the products
+(`/volume5/Archive10_20TB/TCRMP_3D_products`), as the places settings
+`vicarius/_METADATA/3d/places3d.json` name them through the path library
+`vicarius/_METADATA/3d/layout3d.py` (`store_tree_roots`), for every place
+of those stores whatever its status. Since 2026-12-25 every new batch keeps
+its builds there, and a walk that reached one would read a copied video or
+a frame as a recording. The same two layers keep them out, and a `--root`
+at or under one appears in the needs-attention review as `root is at or
+under a 3D store tree (working copies, finished seasons or products),
+which holds builds, not raw video, and the catalog never walks`. One
+exception: a source root `nas.yaml` names inside a store tree (the test
+clips' folder `/volume1/TCRMP_3D_working/_TEST_video`) is walked as the
+raw video folder it is, and the run prints it as `walked inside a store
+tree:`. When the path library or the places settings cannot be read, the
+run prints one sentence saying so and keeps only the fixed list from
+`nas.yaml`.
+
 The catalog never reads inside a processing folder, whatever root holds it:
 a directory named `processing` or `frames` (either case), one named
 `{SITE}_{T#}_3D` (the transect processing folder `naming3d` spells, exact
@@ -414,7 +433,9 @@ With no `--root`, the season roots come from `--nas-config`'s `source_roots`
 (default: the driver's `driver/github_repo/config/nas.yaml`, whose
 `defaults.shelf_root`, `legacy_shelf_roots` and `merged_root` name the
 paths never walked; the run prints them as `never walked:` before listing
-anything, then `never read inside: processing folders` and which rulings
+anything, then the 3D store trees as a second `never walked:` line and any
+source root inside one as `walked inside a store tree:`, then
+`never read inside: processing folders` and which rulings
 file it read). `--rulings <path>` reads the rulings from another file than
 `catalog_rulings.csv`
 beside the registry; `--no-rulings` ignores them (every ruled file is then
