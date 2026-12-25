@@ -6,7 +6,7 @@ season, showing identity, ingest facts, processing progress, scale,
 manual-edit and step 2 status, locations, and sizes, refreshed from the
 registry on every request.
 
-- Tags: TCRMP, 3D | Version: 2.0.0 | Status: active resource | Owner: Lauren K Olinger
+- Tags: TCRMP, 3D | Version: 2.1.0 | Status: active resource | Owner: Lauren K Olinger
 - Repo: `/mnt/rip/vicarius_drive/vicarius/modules/tcrmp_3d_atlas/github_repo`
 - Registry it reads and writes: `/mnt/rip/vicarius_drive/vicarius/_METADATA/3d/` (contract: [`../../../_METADATA/3d/README.md`](../../../_METADATA/3d/README.md))
 
