@@ -7,7 +7,8 @@ goes to a temporary root through VICARIUS_3D_REGISTRY_ROOT plus a reload.
 Run: cd /mnt/rip/vicarius_drive/vicarius/modules/tcrmp_3d_atlas/github_repo
      && python3 -m unittest discover -s tests -q
 """
-import contextlib, csv, fnmatch, importlib, io, os, posixpath, re, shlex, shutil, subprocess, sys, tempfile, threading, time, unittest
+import contextlib, csv, fnmatch, importlib, io, json, os, posixpath, re, shlex, shutil, subprocess, sys, tempfile, threading, time, unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -21,6 +22,42 @@ GB = 1_000_000_000
 HOST = "192.0.2.10"
 ROOT_2024 = "/volume4/Archive6_16TB/2024_annual"
 ROOT_2025 = "/volume2/Archive9_10TB/2025_pbl"
+
+
+# Made-up places settings (the shape of vicarius/_METADATA/3d/places3d.json):
+# the store trees the catalog never walks sit on invented volumes 91 to 96,
+# apart from every season root these tests list. No place carries an address.
+PLACES_ENV = "VICARIUS_3D_PLACES_FILE"
+WORKING_TREE = "/volume91/TCRMP_3D_working"
+FINISHED_TREE = "/volume93/TCRMP_3D_Processing"
+PRODUCTS_TREE = "/volume94/ArchiveP_TEST/TCRMP_3D_products"
+RAW_SHARE = "/volume96/ArchiveR_TEST"
+
+
+def _write_places(folder):
+    """Write made-up places settings into `folder` and return the file's path."""
+    def server(name, share, volume):
+        return {"name": name, "kind": "server", "share": share, "root": f"/volume{volume}/{share}",
+                "status": "active", "reserve_gb": 1000}
+
+    local = [{"name": name, "kind": "local", "root": os.path.join(folder, "tear", "3d", rel), "status": "active",
+              "reserve_gb": 200} for name, rel in (("tear_processing", "processing"), ("tear_analysis", "analysis"))]
+    doc = {"format_version": 2, "about": "Made-up places for the catalog tests.", "program": "TCRMP",
+           "layout_version_for_new_batches": 2, "local": local,
+           "places": [server("tcrmp_3d_working", "TCRMP_3D_working", 91),
+                      server("tcrmp_3d_processing", "TCRMP_3D_Processing", 93),
+                      server("archivep_test", "ArchiveP_TEST", 94)],
+           "stores": {"working": {"places": ["tcrmp_3d_working"]}, "finished": {"places": ["tcrmp_3d_processing"]},
+                      "products": {"places": ["archivep_test"]}, "dropbox": {"places": []}, "cold": {"places": []},
+                      "sketchfab": {"places": []}},
+           "raw_video": [{**server("raw_archivr_test", "ArchiveR_TEST", 96), "status": "read_only", "reserve_gb": 0,
+                          "role": "raw"}],
+           "old_places": [], "room_chips": {"amber_under_transects": 10, "red_under_transects": 3}, "aliases": {},
+           "saved_at": "2026-12-25 10:00:00 AST", "saved_by": "LO"}
+    path = os.path.join(folder, "places3d.json")
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh)
+    return path
 
 
 def _names(spec):
@@ -163,6 +200,13 @@ class _CatalogCase(unittest.TestCase):
     def setUp(self):
         self.registry_root = tempfile.mkdtemp()
         os.environ["VICARIUS_3D_REGISTRY_ROOT"] = self.registry_root
+        # main() reads the store trees through the path library: made-up places
+        # in a folder of their own, so the registry root stays empty on a dry run.
+        self.places_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.places_dir, True)
+        places = mock.patch.dict(os.environ, {PLACES_ENV: _write_places(self.places_dir)})
+        places.start()
+        self.addCleanup(places.stop)
         importlib.reload(registry)
         self.r = registry
 
@@ -3518,3 +3562,156 @@ class PreviousReportCoverageTests(_CatalogCase):
             fh.write("/volx/enc,/volx/enc/z.MP4,name does not match,\n")
         kept = atlascatalog._kept_from_previous_report(path, ["/vol"])
         self.assertEqual([k["path"] for k in kept], ["/other/enc/TCRMP_2024_PBL/y.MP4", "/volx/enc/z.MP4"])
+
+
+class StoreTreeTests(_CatalogCase):
+    """The 3D store trees (working copies, finished seasons, products) hold builds, not raw video: never walked.
+
+    Since 2026-12-25 every new 3D batch keeps its working copy on the working
+    store, its finished season on the finished store and its products on the
+    products store, each a folder tree the places settings name
+    (layout3d.store_tree_roots). A walk that reached one would read copied
+    videos and frames as recordings.
+    """
+
+    VIDEO = "TCRMP20240412_3D_MRS_T1.MP4"
+    # A working copy as the working store holds it: the project folder, its
+    # frames, and a copied video beside them that parses as a recording.
+    WORKING_SPEC = f"""
+        TCRMP_3D_working/MRS_T1/MRS_T1_3D/MRS_T1_2024_2024.psx 100
+        TCRMP_3D_working/MRS_T1/MRS_T1_3D/frames/MRS_T1_2024_pbl/TCRMP20240412_3D_MRS_T1_frame_000001.jpg 100
+        TCRMP_3D_working/MRS_T1/TCRMP20240412_3D_MRS_T2.MP4 5000000000
+        TCRMP_3D_working/_TEST_video/TCRMP20240412_3D_SHR_T1.MP4 100
+    """
+
+    def _cfg(self, source_roots, shelf="/volume5/Archive10_20TB/driver_deposits"):
+        fd, path = tempfile.mkstemp(suffix=".yaml")
+        os.close(fd)
+        self.addCleanup(os.remove, path)
+        with open(path, "w") as fh:
+            fh.write(f"host: {HOST}\nuser: driver_svc\nkey: /fake/key\nsource_roots:\n")
+            fh.writelines(f"  - {root}\n" for root in source_roots)
+            fh.write(f"defaults:\n  shelf_root: {shelf}\n")
+        return path
+
+    def test_the_trees_come_from_the_places_settings(self):
+        trees, source, problem = atlascatalog.store_tree_roots()
+        self.assertEqual(trees, (WORKING_TREE, FINISHED_TREE, PRODUCTS_TREE))
+        self.assertEqual(source, os.environ[PLACES_ENV])
+        self.assertIsNone(problem)
+
+    def test_a_store_tree_under_a_wider_root_is_skipped(self):
+        listing = _names(self.WORKING_SPEC)
+        run = self._catalog({"/volume91": listing}, store_trees=[WORKING_TREE])
+        self.assertEqual(run.rows, [])
+        self.assertEqual(run.needs_attention, [])
+        self.assertEqual(run.excluded_files, len(listing))
+
+    def test_the_find_prunes_the_store_tree_on_the_nas(self):
+        seen = []
+
+        def runner(argv, timeout=60):
+            seen.append(argv)
+            return (0, "", "")
+
+        ssh = atlascatalog.SSH(HOST, "driver_svc", "/fake/key", runner=runner)
+        atlascatalog.catalog(["/volume91"], ssh, dry_run=True, store_trees=[WORKING_TREE])
+        self.assertIn(WORKING_TREE, seen[0])
+
+    def test_a_root_inside_a_store_tree_is_reported_and_never_listed(self):
+        asked = []
+
+        def runner(argv, timeout=60):
+            asked.append(argv)
+            return (0, "", "")
+
+        ssh = atlascatalog.SSH(HOST, "driver_svc", "/fake/key", runner=runner)
+        root = PRODUCTS_TREE + "/MRS_T1"
+        run = atlascatalog.catalog([root], ssh, dry_run=True, store_trees=[PRODUCTS_TREE])
+        self.assertEqual(asked, [])
+        self.assertEqual([i["reason"] for i in run.needs_attention], [atlascatalog.STORE_TREE_ROOT_REASON])
+        self.assertIn(PRODUCTS_TREE, run.needs_attention[0]["detail"])
+
+    def test_a_raw_video_share_is_still_walked(self):
+        run = self._catalog({RAW_SHARE: _names(f"2024_annual/{self.VIDEO}")},
+                            store_trees=[WORKING_TREE, FINISHED_TREE, PRODUCTS_TREE])
+        self.assertEqual([r["readable_id"] for r in run.rows], ["MRS_T1_2024_pbl"])
+        self.assertEqual(run.excluded_files, 0)
+
+    def test_a_source_root_named_inside_a_store_tree_is_still_walked(self):
+        # nas.yaml names the test clips' folder inside the working store as a source root.
+        test_root = WORKING_TREE + "/_TEST_video"
+        self.assertEqual(atlascatalog.store_sources([RAW_SHARE, test_root], [WORKING_TREE], []), (test_root,))
+        run = self._catalog({test_root: _names(self.VIDEO)}, store_trees=[WORKING_TREE], store_sources=[test_root])
+        self.assertEqual([r["readable_id"] for r in run.rows], ["MRS_T1_2024_pbl"])
+        self.assertEqual(run.needs_attention, [])
+
+    def test_a_source_root_under_the_shelf_gains_nothing_from_the_store_rule(self):
+        shelf = WORKING_TREE + "/driver_deposits"
+        self.assertEqual(atlascatalog.store_sources([shelf + "/x"], [WORKING_TREE], [shelf]), ())
+
+    def test_main_never_walks_the_trees_and_still_walks_the_test_source(self):
+        test_root = WORKING_TREE + "/_TEST_video"
+        cfg = self._cfg(["/volume91", test_root, RAW_SHARE])
+        listings = {"/volume91": _names(self.WORKING_SPEC), test_root: _names("TCRMP20240412_3D_SHR_T1.MP4 100"),
+                    RAW_SHARE: _names(f"2024_annual/{self.VIDEO}")}
+        output = self._main(["--nas-config", cfg, "--dry-run"], listings)
+        self.assertIn(f"never walked: {WORKING_TREE}, {FINISHED_TREE}, {PRODUCTS_TREE} (the 3D store trees of "
+                      f"{os.environ[PLACES_ENV]}", output)
+        self.assertIn(f"walked inside a store tree: {test_root}", output)
+        self.assertIn("MRS_T1_2024_pbl", output)
+        self.assertIn("SHR_T1_2024_pbl", output)
+        self.assertNotIn("MRS_T2_2024_pbl", output, "a video copied into a working copy must not become a row")
+        self.assertIn("excluded after listing: 4 files", output)
+
+    def test_main_refuses_a_root_inside_a_store_tree(self):
+        cfg = self._cfg([RAW_SHARE])
+        output = self._main(["--nas-config", cfg, "--dry-run", "--root", WORKING_TREE + "/MRS_T1"], {})
+        self.assertIn(atlascatalog.STORE_TREE_ROOT_REASON, output)
+        self.assertNotIn(atlascatalog.UNMOUNTED_REASON, output, "the NAS was never asked")
+
+    def _assert_one_fallback_sentence(self, output):
+        lines = [line for line in output.splitlines() if "could not be read through the path library" in line]
+        self.assertEqual(len(lines), 1, output)
+        self.assertTrue(lines[0].endswith("."), lines[0])
+
+    def test_unreadable_settings_fall_back_to_the_fixed_list_with_one_sentence(self):
+        cfg = self._cfg(["/volume91"])
+        with mock.patch.dict(os.environ, {PLACES_ENV: os.path.join(self.registry_root, "absent.json")}):
+            trees, _source, problem = atlascatalog.store_tree_roots()
+            self.assertEqual(trees, ())
+            self.assertIn("absent.json", problem)
+            output = self._main(["--nas-config", cfg, "--dry-run"], {"/volume91": _names(self.WORKING_SPEC)})
+        self._assert_one_fallback_sentence(output)
+        self.assertIn("never walked: /volume5/Archive10_20TB/driver_deposits (defaults.shelf_root", output)
+        self.assertIn("MRS_T2_2024_pbl", output, "without the settings the tree is walked as before")
+
+    def test_a_malformed_settings_file_falls_back(self):
+        broken = os.path.join(self.registry_root, "broken.json")
+        with open(broken, "w") as fh:
+            fh.write("{not json")
+        with mock.patch.dict(os.environ, {PLACES_ENV: broken}):
+            trees, _source, problem = atlascatalog.store_tree_roots()
+        self.assertEqual(trees, ())
+        self.assertTrue(problem.endswith("."), problem)
+
+    def test_a_missing_library_falls_back(self):
+        real = importlib.import_module
+
+        def without_layout(name, *args, **kwargs):
+            if name == atlascatalog.PLACES_LIBRARY:
+                raise ImportError("No module named 'layout3d'")
+            return real(name, *args, **kwargs)
+
+        with mock.patch.object(atlascatalog.importlib, "import_module", side_effect=without_layout):
+            trees, source, problem = atlascatalog.store_tree_roots()
+        self.assertEqual((trees, source), ((), None))
+        self.assertIn("No module named 'layout3d'", problem)
+
+    def test_malformed_store_parameters_are_refused_before_listing(self):
+        ssh = atlascatalog.SSH(HOST, "driver_svc", "/fake/key", runner=lambda argv, timeout=60: (0, "", ""))
+        for bad in (WORKING_TREE, ["relative"], [WORKING_TREE + "/../x"]):
+            with self.assertRaises((TypeError, ValueError), msg=repr(bad)):
+                atlascatalog.catalog([RAW_SHARE], ssh, dry_run=True, store_trees=bad)
+            with self.assertRaises((TypeError, ValueError), msg=repr(bad)):
+                atlascatalog.catalog([RAW_SHARE], ssh, dry_run=True, store_sources=bad)

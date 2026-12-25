@@ -8,7 +8,9 @@ Purpose: list one or more NAS season roots over plain ssh, parse every video
     renamed: the Archive stays read-only end to end.
 Inputs: the carousel's nas.yaml (host, user, key, source_roots, and the
     paths the catalog never walks: defaults.shelf_root, every path under
-    legacy_shelf_roots, and merged_root);
+    legacy_shelf_roots, and merged_root); the places settings
+    (vicarius/_METADATA/3d/places3d.json, read through the path library
+    layout3d), whose 3D store trees the catalog never walks either;
     --root roots to walk, each a whole Archive volume as source_roots are or
     one season folder (default: source_roots); catalog_overrides.csv beside the
     registry (columns file_name,site,note; a missing file means none;
@@ -40,7 +42,13 @@ How a listing becomes rows:
    /volume6/Archive8_12TB until the driver moved it to Archive10 on
    2026-10-21, so a plain walk on 2026-09-14 reported 61,216 deposited
    frames, scripts and byte-code files as bad names; the legacy Shelf the
-   driver left at that same root is excluded the same way today. A root
+   driver left at that same root is excluded the same way today. The 3D
+   store trees of the places settings (working copies, finished seasons and
+   products, layout3d.store_tree_roots) hold builds, not raw video, and are
+   never walked the same way, except that a source root nas.yaml names
+   inside one (the test clips' folder _TEST_video in the working store) is
+   walked as the raw video folder it is; when the settings cannot be read,
+   the run says so in one sentence and keeps the fixed list. A root
    that cannot be listed is reported plainly ("this season's drive is not
    mounted") and skipped.
    A processing folder is never read inside: a directory named processing
@@ -114,6 +122,7 @@ root>]... [--overrides <path>] [--rulings <path> | --no-rulings]
 """
 import argparse
 import csv
+import importlib
 import os
 import posixpath
 import re
@@ -200,6 +209,14 @@ EXCLUDED_ROOT_KEYS = (("defaults", "shelf_root"), MERGED_ROOT_KEY)
 # path sits inside the source root /volume6/Archive8_12TB, so without this
 # exclusion a plain walk reports its contents as bad names again.
 LEGACY_SHELF_ROOTS_KEY = "legacy_shelf_roots"
+# The 3D store trees (working copies, finished seasons, products), named
+# once in the places settings and read through the path library beside the
+# registry library: since 2026-12-25 every new batch keeps its builds there,
+# and a walk that reached one would read copied videos and frames as
+# recordings. The library is imported on first use, so a platform tree
+# without it still catalogues with the fixed list from nas.yaml.
+PLACES_LIBRARY = "layout3d"
+SOURCE_ROOTS_KEY = "source_roots"
 LIST_TIMEOUT_S = 1800
 SSH_TIMEOUT_S = 60
 SSH_CONNECT_TIMEOUT_S = 10
@@ -224,6 +241,11 @@ UNMOUNTED_REASON = "this season's drive is not mounted"
 EXCLUDED_ROOT_REASON = "root is at or under the Shelf, a legacy Shelf, or the merged root, which the catalog never walks"
 EXCLUDED_ROOT_DETAIL = ("under {covering} (defaults.shelf_root, legacy_shelf_roots, or merged_root in nas.yaml); "
                         "nothing here was listed")
+STORE_TREE_ROOT_REASON = ("root is at or under a 3D store tree (working copies, finished seasons or products), "
+                          "which holds builds, not raw video, and the catalog never walks")
+STORE_TREE_ROOT_DETAIL = "under {covering} (a store tree of the places settings); nothing here was listed"
+STORE_TREES_UNREADABLE = ("The 3D store trees could not be read through the path library ({reason}), so this run "
+                          "leaves out only the fixed list from nas.yaml.")
 PROCESSING_ROOT_REASON = "root is inside a processing folder, which the catalog never reads"
 # A folder holding this file is a Voyager 1 project (its frames, bundle and
 # reports live beside it), never a season folder: the whole subtree is dropped
@@ -1722,21 +1744,38 @@ def _under_any(dirpath, roots):
     return any(dirpath == root or dirpath.startswith(root + "/") for root in roots)
 
 
-def _listed_entries(run, ssh, root, excluded):
+def _trees_for_root(root, store_trees, store_sources):
+    """The store trees a walk of `root` never enters: all of them, except the
+    ones covering `root` when `root` is at or under a declared source root
+    (store_sources), which is walked as the raw video folder nas.yaml names."""
+    if _excluded_ancestor(root, store_sources) is None:
+        return store_trees
+    return tuple(tree for tree in store_trees if _excluded_ancestor(root, (tree,)) is None)
+
+
+def _listed_entries(run, ssh, root, excluded, store_trees=(), store_sources=()):
     """List one root for catalog(), keeping `run`'s counts and attention lines current.
 
     Returns:
         The (relpath, size) entries to collect, everything under an excluded
-        path or inside a processing folder dropped; None when the root was
-        skipped because it is at or under an excluded path (reported with
-        EXCLUDED_ROOT_REASON, the NAS never asked), is inside a processing
-        folder (PROCESSING_ROOT_REASON, the NAS never asked) or cannot be
-        listed (UNMOUNTED_REASON).
+        path, under a store tree or inside a processing folder dropped; None
+        when the root was skipped because it is at or under an excluded path
+        (reported with EXCLUDED_ROOT_REASON, the NAS never asked), at or
+        under a store tree it may not enter (STORE_TREE_ROOT_REASON, the NAS
+        never asked), is inside a processing folder (PROCESSING_ROOT_REASON,
+        the NAS never asked) or cannot be listed (UNMOUNTED_REASON).
     """
     covering = _excluded_ancestor(root, excluded)
     if covering is not None:
         run.needs_attention.append(_item(root, root, EXCLUDED_ROOT_REASON, EXCLUDED_ROOT_DETAIL.format(covering=covering)))
         return None
+    trees = _trees_for_root(root, store_trees, store_sources)
+    covering = _excluded_ancestor(root, trees)
+    if covering is not None:
+        run.needs_attention.append(_item(root, root, STORE_TREE_ROOT_REASON,
+                                         STORE_TREE_ROOT_DETAIL.format(covering=covering)))
+        return None
+    excluded = tuple(excluded) + tuple(tree for tree in trees if tree not in excluded)
     folder = _processing_ancestor(root)
     if folder is not None:
         run.needs_attention.append(_item(root, root, PROCESSING_ROOT_REASON, PROCESSING_ROOT_DETAIL.format(folder=folder)))
@@ -1755,7 +1794,7 @@ def _listed_entries(run, ssh, root, excluded):
 
 
 def catalog(roots, ssh, actor=ACTOR, dry_run=False, overrides=None, variants=(), excluded=None, rulings=None,
-            merged_root=None):
+            merged_root=None, store_trees=None, store_sources=None):
     """Walk every root over `ssh` and record one registry row per clean timepoint.
 
     Parameters:
@@ -1777,6 +1816,12 @@ def catalog(roots, ssh, actor=ACTOR, dry_run=False, overrides=None, variants=(),
         merged_root: the NAS path merged recordings are deposited under
             (merged_root in nas.yaml), or None; a real run keeps each row's
             lines under it (write_rows).
+        store_trees: the 3D store trees (store_tree_roots), never walked or
+            catalogued like `excluded`, or None for none. A root at or under
+            one is reported with STORE_TREE_ROOT_REASON and skipped, unless
+            it is at or under one of `store_sources`.
+        store_sources: the source roots nas.yaml names inside a store tree
+            (store_sources), walked as raw video folders, or None for none.
 
     Returns:
         A CatalogRun.
@@ -1790,13 +1835,15 @@ def catalog(roots, ssh, actor=ACTOR, dry_run=False, overrides=None, variants=(),
     overrides = _check_overrides(overrides)
     variants = naming3d.normalise_variants(variants)
     excluded = _check_excluded(excluded)
+    store_trees = _check_excluded(store_trees)
+    store_sources = _check_excluded(store_sources)
     if merged_root is not None:
         _check_excluded([merged_root])
     rulings = _check_rulings(rulings)
     run = CatalogRun()
     candidates, tally, listed_roots = [], _Tally(), []
     for root in roots:
-        entries = _listed_entries(run, ssh, root, excluded)
+        entries = _listed_entries(run, ssh, root, excluded, store_trees, store_sources)
         if entries is None:
             continue
         listed_roots.append(root)
@@ -1817,10 +1864,11 @@ def catalog(roots, ssh, actor=ACTOR, dry_run=False, overrides=None, variants=(),
 
 
 def catalog_roots(roots, ssh, actor=ACTOR, dry_run=False, overrides=None, variants=(), excluded=None, rulings=None,
-                  merged_root=None):
+                  merged_root=None, store_trees=None, store_sources=None):
     """catalog() for callers that want the (rows, needs_attention) pair only."""
     run = catalog(roots, ssh, actor=actor, dry_run=dry_run, overrides=overrides, variants=variants,
-                  excluded=excluded, rulings=rulings, merged_root=merged_root)
+                  excluded=excluded, rulings=rulings, merged_root=merged_root, store_trees=store_trees,
+                  store_sources=store_sources)
     return run.rows, run.needs_attention
 
 
@@ -1928,6 +1976,60 @@ def excluded_roots(cfg):
         except (TypeError, ValueError) as exc:
             raise type(exc)(f"{LEGACY_SHELF_ROOTS_KEY} in the NAS config: {exc}") from exc
     return list(_check_excluded(found))
+
+
+def store_tree_roots():
+    """The 3D store trees the catalog never walks, from the places settings through the path library.
+
+    The trees are every place of every store with a folder tree (the working
+    copies, the finished seasons, the products), whatever the place's
+    status, as layout3d.store_tree_roots names them. The library comes from
+    the platform's 3D folder already on sys.path; the settings file is
+    places3d.json beside it, or the one VICARIUS_3D_PLACES_FILE names.
+
+    Returns:
+        (trees, source, problem): trees, a tuple of normalised absolute NAS
+        paths in the settings' order; source, the settings file read (None
+        when the library could not be imported); problem, None, or one
+        sentence (STORE_TREES_UNREADABLE) when the library or the settings
+        could not be read, in which case trees is () and the run keeps the
+        fixed list from nas.yaml.
+    """
+    source = None
+    try:
+        library = importlib.import_module(PLACES_LIBRARY)
+        settings = library.load_settings()
+        source = settings.source_path
+        trees = _check_excluded([root for _store, _place, root in library.store_tree_roots(settings)])
+    except (ImportError, OSError, TypeError, ValueError, AttributeError) as exc:   # LayoutError is a ValueError
+        reason = " ".join(str(exc).split()).rstrip(".")
+        return (), source, STORE_TREES_UNREADABLE.format(reason=reason)
+    return trees, source, None
+
+
+def store_sources(source_roots, store_trees, excluded):
+    """The source roots walked even though a store tree holds them: raw video folders nas.yaml names on purpose.
+
+    Parameters:
+        source_roots: source_roots from nas.yaml (a list of NAS paths, or None).
+        store_trees: the store trees (store_tree_roots).
+        excluded: the fixed paths never walked (excluded_roots); a source root
+            under one of them gains nothing from this rule.
+
+    Returns:
+        A tuple of normalised source roots at or under a store tree and
+        outside every fixed exclusion, in nas.yaml's order.
+
+    Raises:
+        TypeError, ValueError: when source_roots is a bare string or holds a
+            path that is not absolute (see _check_excluded), naming the key.
+    """
+    try:
+        roots = _check_excluded(source_roots)
+    except (TypeError, ValueError) as exc:
+        raise type(exc)(f"{SOURCE_ROOTS_KEY} in the NAS config: {exc}") from exc
+    return tuple(root for root in roots
+                 if _excluded_ancestor(root, store_trees) is not None and _excluded_ancestor(root, excluded) is None)
 
 
 def _check_items(needs_attention):
@@ -2132,7 +2234,9 @@ def main(argv=None):
     """Parse the command line, list and resolve (step 1), then write (step 2) unless dry run.
 
     The Shelf, every legacy Shelf and the merged root named in the NAS
-    config are never walked (excluded_roots), processing folders are never
+    config are never walked (excluded_roots), nor are the 3D store trees of
+    the places settings (store_tree_roots) outside the source roots nas.yaml
+    names inside them (store_sources), processing folders are never
     read inside, and the rulings file is read before anything is listed;
     the run says so up front. A real run keeps each row's source file
     lines under the merged root (write_rows).
@@ -2147,12 +2251,21 @@ def main(argv=None):
     if excluded:
         print(f"never walked: {', '.join(excluded)} (defaults.shelf_root, legacy_shelf_roots, and merged_root "
               f"in {args.nas_config})")
+    trees, places_file, problem = store_tree_roots()
+    if problem:
+        print(problem)
+    if trees:
+        print(f"never walked: {', '.join(trees)} (the 3D store trees of {places_file}, which hold builds, "
+              f"not raw video)")
+    sources = store_sources(cfg.get(SOURCE_ROOTS_KEY), trees, excluded)
+    if sources:
+        print(f"walked inside a store tree: {', '.join(sources)} (named in {SOURCE_ROOTS_KEY} of {args.nas_config})")
     print("never read inside: processing folders (processing, frames, {SITE}_{T#}_3D, *_3dprocessing)")
     overrides = load_overrides(args.overrides or os.path.join(registry.ROOT, OVERRIDES_FILENAME))
     rulings, ruling_problems = _rulings_for_run(args)
 
     run = catalog(roots, ssh, actor=ACTOR, dry_run=True, overrides=overrides, variants=args.name_variant or (),
-                  excluded=excluded, rulings=rulings)
+                  excluded=excluded, rulings=rulings, store_trees=trees, store_sources=sources)
     run.needs_attention[:0] = ruling_problems
     _print_rows(run.rows)
     _print_needs_attention(run.needs_attention)
