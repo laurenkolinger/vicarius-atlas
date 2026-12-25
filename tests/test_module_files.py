@@ -1,9 +1,10 @@
 """
 Module: tests/test_module_files.py
 Purpose: pin the files that describe this module to each other: module.yaml
-         declares every key of the module contract, and the version the README
-         gives is the one module.yaml declares.
-Inputs:  README.md and module.yaml at the root of this clone.
+         declares every key of the module contract, the version the README
+         gives is the one module.yaml declares, and CLAUDE.md (the pointer to
+         the platform rules) is filled in for this module.
+Inputs:  README.md, module.yaml and CLAUDE.md at the root of this clone.
 Outputs: unittest's report.
 
 Run: cd <this module's folder> && /usr/bin/python3 -B -m unittest tests.test_module_files -q
@@ -18,6 +19,10 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 README_VERSION = re.compile(r"\|\s*Version:\s*(\S+)\s*\|")
 # The keys every module.yaml declares (the Modules section of the platform rules).
 CONTRACT_KEYS = ("name", "display_name", "tags", "type", "inputs", "outputs", "parameters", "runtime", "cli")
+REMOTE = "laurenkolinger/vicarius-atlas"
+TEMPLATE_PLACEHOLDERS = ("{module_name}", "{remote}")
+# The GitHub copy is public, so no home folder path of this machine is written in it.
+PRIVATE_PATH_PREFIX = "/home/"
 
 
 def _read(name):
@@ -49,6 +54,16 @@ class ModuleFilesTests(unittest.TestCase):
         found = README_VERSION.findall(_read("README.md"))
         self.assertEqual(len(found), 1, "README.md carries exactly one '| Version: X |' line")
         self.assertEqual(found[0], str(_manifest()["version"]))
+
+    def test_claude_md_points_at_the_rules_for_this_module(self):
+        self.assertTrue(os.path.isfile(os.path.join(REPO, "CLAUDE.md")), "CLAUDE.md is missing")
+        text = _read("CLAUDE.md")
+        for placeholder in TEMPLATE_PLACEHOLDERS:
+            self.assertNotIn(placeholder, text, f"CLAUDE.md still carries the template placeholder {placeholder}")
+        self.assertIn("/mnt/rip/vicarius_drive/CLAUDE.md", text)
+        self.assertIn(REMOTE, text)
+        self.assertIn(_manifest()["name"], text.splitlines()[0])
+        self.assertNotIn(PRIVATE_PATH_PREFIX, text)
 
 
 if __name__ == "__main__":
