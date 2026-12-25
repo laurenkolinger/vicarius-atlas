@@ -19,12 +19,12 @@
 # atlas through the SAME embedded-pane mechanism every other module tile
 # uses (kind: "fragment" in desktop_boot.js), not a launched external viewer.
 #
-# There is deliberately no cli block: this module has no standalone script of
-# its own to run. It is a page inside the already-running vicarius_ui_os
-# process (port 5090), so there is nothing to launch and nothing to POST a
-# launch for. The v1 viewer that WAS launched this way (a detached
-# `python3 -m http.server` on port 8765 via serve.sh) is retired; see
-# legacy/README.md.
+# The cli block (below) deliberately names no main script: this module has no
+# standalone script of its own to launch. It is a page inside the
+# already-running vicarius_ui_os process (port 5090), so there is nothing to
+# launch and nothing to POST a launch for. The v1 viewer that WAS launched
+# this way (a detached `python3 -m http.server` on port 8765 via serve.sh) is
+# retired; see legacy/README.md.
 #
 # Like vicarlab / benthic_species_viewer / vicar_slideshow, this is a
 # resource module: it produces no dictionary-bound dataset of its own, so
@@ -39,7 +39,7 @@ display_name: "ATLAS"                   # short human title on the UI card; REQU
 tags: ["TCRMP", "3D"]                    # filter chips; REQUIRED
 hidden: false
 hidden_reason: ""
-version: "2.1.0"
+version: "2.1.1"
 description: "Live, editable view of every TCRMP 3D transect timepoint in the platform registry: identity, ingest facts, step 1 progress and scale, manual-edit and step 2 status, locations and sizes, a console tail for whatever is running, the timepoint matrix with Start manual edit, and badges on the rows a person acts on (v1 done, edit review, manual scale needed). Reads and writes vicarius/_METADATA/3d/registry.py on every request; edits (season token, readable id, process, notes, locations) are logged to the registry event log and never clobbered by a rerun of ingest."
 author: "Lauren K Olinger"
 created: "2026-06-24"
@@ -80,6 +80,19 @@ inputs:
 # platform contract (see docs.registry_contract) rather than producing its
 # own dataset.
 outputs: []
+
+# ------------------------------------------------------------------------------
+# PARAMETERS AND COMMAND LINE
+# ------------------------------------------------------------------------------
+# No run form, so no parameters. No main script: the page runs inside the
+# desktop, and the three scripts (prep_tools.py, atlasingest.py,
+# atlascatalog.py) are run by hand or by the driver's ingest stage, each with
+# its own flags (docs, below). interactive: false keeps the runner page and
+# the flag_map rule of `vicarius doctor` off this module.
+parameters: []
+
+cli:
+  interactive: false
 
 runtime:
   # No environment of its own. The page runs inside the desktop's process, and
